@@ -1,11 +1,15 @@
 import { listCollections } from '@/lib/server/internal-api';
 import { toCollectionSlug } from '@/lib/collections';
+import { ARCHIVED_LLMS_TXT, isArchiveMode } from '@/lib/site-mode';
 
 export const revalidate = 3600;
 
 const SITE_URL = process.env.SITE_URL || 'https://ossinsight.io';
 
 export async function GET() {
+  if (isArchiveMode()) {
+    return new Response(ARCHIVED_LLMS_TXT, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
   let collectionList = '';
   try {
     const collections = await listCollections() as Array<{ id: number; name: string; past_month_visits: number }>;
