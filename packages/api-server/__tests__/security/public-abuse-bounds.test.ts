@@ -229,9 +229,15 @@ test('usage statistics require admission before a request reaches the database w
   await app.register(recorder);
   app.get('/fixture-public', async () => ({ok: true}));
   app.options('/fixture-public', async (_req, reply) => reply.code(204).send());
-  app.get('/fixture-operator', {config: {operatorOnly: true}}, async () => ({ok: true}));
+  await registerOperatorRoutes(app, token, async operations => {
+    operations.get('/fixture-operator', async () => ({ok: true}));
+  });
+  const unconfigured = jest.fn(async () => ({ok: true}));
+  app.get('/fixture-unconfigured', {config: {operatorOnly: true}}, unconfigured);
   try {
     expect((await app.inject({url: '/fixture-public', method: 'OPTIONS'})).statusCode).toBe(204);
+    expect((await app.inject('/fixture-unconfigured')).statusCode).toBe(503);
+    expect(unconfigured).not.toHaveBeenCalled();
     expect((await app.inject('/fixture-operator')).statusCode).toBe(401);
     expect((await app.inject({url: '/fixture-operator', headers: {authorization: `Bearer ${token}`}})).statusCode).toBe(200);
     expect((await app.inject('/fixture-public')).statusCode).toBe(200);
