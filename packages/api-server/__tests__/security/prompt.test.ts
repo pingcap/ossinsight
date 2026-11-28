@@ -31,6 +31,14 @@ test('an empty stop list is omitted from the model request', async () => {
   expect(promptConfig).not.toHaveProperty('stop');
 });
 
+test.each([{stop:['#', '---']}, {stop:[]}, {}])('JSON prompts never forward legacy stop markers: %p', async legacy => {
+  const name = 'embedding-explorer-generate-answer';
+  fs.writeFileSync(path.join(directory, name, 'config.json'), JSON.stringify({...config, stop: undefined, ...legacy}));
+  const [messages, options] = await manager.getPrompt(name, {question:'C# projects with issue #123'});
+  expect(JSON.parse(messages[1].content as string).question).toBe('C# projects with issue #123');
+  expect(options).not.toHaveProperty('stop');
+});
+
 test('identity never leaves the service automatically', async () => {
   const [messages] = await manager.getPrompt('playground-generate-sql', {question:'my PRs', repo_id:42, github_id:987654, github_login:'private-identity', token:'secret'});
   expect(JSON.stringify(messages)).not.toMatch(/987654|private-identity|secret/);
