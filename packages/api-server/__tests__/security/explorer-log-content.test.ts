@@ -13,9 +13,9 @@ test('model requests retain operation and timing without logging prompt or provi
   const prompts = {getPrompt: async () => [[{role:'user', content:'private-fixture-prompt'}], {model:'private-fixture-model'}]};
   const bot = new BotService(logger, 'test-only', prompts as any);
   const completion = jest.spyOn((bot as any).openai.chat.completions, 'create');
-  completion.mockResolvedValue({choices: [{message: {content: '{"sql":"SELECT 1"}'}}], usage: {detail:'private-fixture-usage'}});
+  completion.mockResolvedValue({choices: [{finish_reason:'stop', message: {content: '{"sql":"SELECT 1"}'}}], usage: {detail:'private-fixture-usage'}});
   expect(await bot.questionToSQL(logger, 'private-fixture-question', {repo_id:1})).toMatch(/SELECT/);
-  completion.mockResolvedValue({choices: [{message: {content: '{"CQ":"private-fixture-answer"}'}}]});
+  completion.mockResolvedValue({choices: [{finish_reason:'stop', message: {content: '{"CQ":"private-fixture-answer"}'}}]});
   const [answer] = await bot.questionToAnswerInNonStream('private-fixture-question');
   expect(answer?.combinedTitle).toBe('private-fixture-answer');
   expect(output()).toContain('Received model response');

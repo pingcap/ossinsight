@@ -17,7 +17,6 @@ export default fp(async app => {
 
 export interface PromptConfig {
   model: string;
-  stop?: string[];
   max_tokens: number;
   temperature: number;
   top_p: number;
@@ -47,7 +46,7 @@ export class PromptManager {
     if (!instructions.trim() || instructions.includes('{{')) {
       throw new Error('System instructions must not interpolate request or retrieval data');
     }
-    const { model, stop, max_tokens, temperature, top_p, n } = raw;
+    const { model, stop = [], max_tokens, temperature, top_p, n } = raw;
     if (typeof model !== 'string' || !model || !Array.isArray(stop) ||
         !stop.every((s: unknown) => typeof s === 'string') ||
         !Number.isInteger(max_tokens) || max_tokens < 1 || max_tokens > 4096 ||
@@ -66,10 +65,10 @@ export class PromptManager {
     for (const key of name === 'embedding-explorer-generate-answer' ? ['entities', 'examples'] : []) {
       if (context[key] != null) data[key] = boundedText(context[key], key, 24000);
     }
-    // An empty stop array is not a valid OpenAI request value; omit it instead.
+    // These flows request JSON objects. A legacy stop string can occur inside any JSON value.
     return [[
       { role: 'system', content: instructions },
       { role: 'user', content: JSON.stringify(data) },
-    ], { model, max_tokens, temperature, top_p, n, ...(stop.length ? { stop } : {}) }];
+    ], { model, max_tokens, temperature, top_p, n }];
   }
 }
