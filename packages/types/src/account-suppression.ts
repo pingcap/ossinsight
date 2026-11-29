@@ -27,6 +27,18 @@ export function parseSuppressedAccounts(value: string | undefined): SuppressedAc
   return accounts;
 }
 
+// These columns denote account identities in the public query catalogs. A
+// repository or collection ID belongs to a different namespace.
+const loginColumns = new Set([
+  'login', 'username', 'userlogin', 'actorlogin', 'orglogin', 'ownerlogin', 'githublogin', 'authorlogin',
+  'contributorlogin', 'participantlogin', 'reviewerlogin', 'reviewedactorlogin', 'openedactorlogin', 'mergedactorlogin',
+]);
+const idColumns = new Set(['userid', 'actorid', 'orgid', 'ownerid', 'githubuserid', 'authorid', 'contributorid', 'participantid', 'reviewerid']);
+const repoColumns = new Set(['reponame', 'repositoryname', 'repofullname', 'fullname']);
+const loginListColumns = new Set(['contributorlogins', 'participantlogins', 'actorlogins']);
+const accountParams = new Set(['owner', 'user', 'username', 'orgs']);
+const columnName = (name: string) => name.replace(/_/g, '').toLowerCase();
+
 export function accountSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
   const logins = new Set(accounts.map((account) => account.login.toLowerCase()));
   const ids = new Set(accounts.map((account) => account.id));
@@ -45,5 +57,62 @@ export function accountSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
     return typeof fullName === 'string' && isSuppressedLogin(fullName.split('/')[0]);
   }
 
-  return {isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName};
+  function hasSuppressedParameter(params: Record<string, unknown>, declarations: ReadonlyArray<{name: string; default?: unknown}> = []): boolean {
+    if (!accounts.length) return false;
+    function matches(key: string, raw: unknown): boolean {
+      const name = columnName(key);
+      const values = Array.isArray(raw) ? raw : [raw];
+      return values.some(value =>
+        (idColumns.has(name) && (typeof value === 'string' || typeof value === 'number') && isSuppressedAccountId(value)) ||
+        ((loginColumns.has(name) || accountParams.has(name)) && typeof value === 'string' && isSuppressedLogin(value)));
+    }
+    return Object.entries(params).some(([key, raw]) => matches(key, raw)) || declarations.some(param =>
+      params[param.name] == null && param.default != null && matches(param.name, param.default));
+  }
+
+  function visibleRows<T extends object>(rows: T[], fields?: ReadonlyArray<string>): T[] {
+    if (!accounts.length) return rows;
+    const visible: T[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const positional = Array.isArray(row);
+      const keys = positional ? fields : Object.keys(row);
+      if (!keys || (positional && keys.length !== row.length) || keys.some(key => typeof key !== 'string')) continue;
+      const names = keys.map(columnName);
+      // Generic id denotes an account in user lookups that also include login.
+      const hasLogin = names.includes('login');
+      const hasGitHubLogin = names.includes('githublogin');
+      let output = row;
+      let hide = false;
+      for (const [index, key] of keys.entries()) {
+        const name = names[index];
+        const value: unknown = positional ? row[index] : (row as Record<string, unknown>)[key];
+        if ((loginColumns.has(name) && typeof value === 'string' && isSuppressedLogin(value)) ||
+            ((idColumns.has(name) || (name === 'id' && hasLogin) || (name === 'githubid' && hasGitHubLogin)) &&
+              (typeof value === 'string' || typeof value === 'number') && isSuppressedAccountId(value)) ||
+            (repoColumns.has(name) && typeof value === 'string' && value.includes('/') && isSuppressedRepoName(value))) {
+          hide = true;
+          break;
+        }
+        if (loginListColumns.has(name) && value != null) {
+          const logins = typeof value === 'string' ? value.split(',') : value;
+          if (!Array.isArray(logins) || !logins.every(login => typeof login === 'string')) {
+            hide = true;
+            break;
+          }
+          const allowed = logins.filter(login => !isSuppressedLogin(login.trim()));
+          if (allowed.length !== logins.length) {
+            const filtered = typeof value === 'string' ? allowed.join(',') : allowed;
+            if (output === row) output = (positional ? [...row] : {...row}) as T;
+            if (Array.isArray(output)) output[index] = filtered;
+            else (output as Record<string, unknown>)[key] = filtered;
+          }
+        }
+      }
+      if (!hide) visible.push(output);
+    }
+    return visible;
+  }
+
+  return {isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows};
 }
