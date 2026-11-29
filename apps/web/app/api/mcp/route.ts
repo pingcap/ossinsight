@@ -16,7 +16,7 @@ import { isStarRankingDegraded, STAR_DATA_INCIDENT } from '@/lib/data-quality';
 import { DegradedDataError } from '@/lib/data-service';
 
 export const runtime = 'edge';
-export const revalidate = 300; // 5 min cache
+export const dynamic = 'force-dynamic';
 
 const RESPONSE_HEADERS = {
   'Content-Type': 'application/json',
