@@ -135,10 +135,11 @@ function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter,
       for (const from of node.from ?? []) {
         if (from.table) {
           const name = from.table.toLowerCase();
+          // Capture the requested source before a projection or row filter rewrites it.
+          if (tables && PUBLIC_ANALYTICS_TABLES.has(name)) tables.add(name);
           if (!PUBLIC_ANALYTICS_TABLES.has(name) && !ctes.has(name)) {
             reject('Only public analytics tables are allowed');
           }
-          if (tables && PUBLIC_ANALYTICS_TABLES.has(name)) tables.add(name);
           if (filter && PUBLIC_ANALYTICS_TABLES.has(name)) {
             from.as = from.as || from.table;
             from.table = filter.source(name);
