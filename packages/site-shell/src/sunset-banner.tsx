@@ -5,6 +5,13 @@ import type { SiteApp } from './types';
 export const SUNSET_DATE_ISO = '2026-12-04';
 export const SUNSET_DATE_LABEL = 'December 4, 2026';
 export const SUNSET_ANNOUNCEMENT_PATH = '/blog/ossinsight-is-shutting-down';
+/** Midnight Pacific time at the start of the sunset day. */
+export const SUNSET_AT_MS = Date.parse('2026-12-04T00:00:00-08:00');
+
+/** True once the sunset day has begun. Call it at request time, not at build time. */
+export function isPastSunset(now: number = Date.now()): boolean {
+  return now >= SUNSET_AT_MS;
+}
 
 /**
  * Site-wide shutdown notice. It sits above the sticky header and scrolls away
