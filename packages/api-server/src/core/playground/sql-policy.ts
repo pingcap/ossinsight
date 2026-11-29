@@ -1,5 +1,6 @@
 import {
   enforceSQLPolicy as enforce,
+  preparePlaygroundSQL as prepare,
   positiveId as parsePositiveId,
   SQLPolicyError,
   SQLPolicy,
@@ -24,4 +25,8 @@ export function positiveId(value: unknown): number {
 
 export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
   return apiPolicy(() => enforce(sql, policy));
+}
+
+export function preparePlaygroundSQL(sql: string, accounts: Parameters<typeof prepare>[1]) {
+  return apiPolicy(() => prepare(sql, accounts));
 }

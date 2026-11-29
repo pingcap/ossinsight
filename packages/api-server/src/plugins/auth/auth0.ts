@@ -98,10 +98,12 @@ export default fp(async (app) => {
         }
         // Only assign an audit actor after signature verification succeeds.
         request.securityActor = `auth0:${sub}`;
+        await app.userService.checkAccountStatus(request);
     };
 }, {
     name: '@ossinsight/auth0',
     dependencies: [
-        '@fastify/env'
+        '@fastify/env',
+        '@ossinsight/user-service'
     ],
 });

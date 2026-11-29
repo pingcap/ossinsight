@@ -4,7 +4,7 @@ import {FastifyBaseLogger, FastifyPluginAsync} from 'fastify';
 import {validateQueryName} from '@ossinsight/types';
 import {QueryRunner} from '../../core/runner/query/QueryRunner';
 import {toCompactFormat} from '../../utils/compact';
-import {APIError, QueryDataUnavailableError} from '../../utils/error';
+import {APIError, NeedPreFetchError, QueryDataUnavailableError} from '../../utils/error';
 import {BadParamsError} from '../../core/runner/query/QueryParser';
 import {consumePublicQuota} from '../../utils/public-quota';
 import {getSocketClientIP} from '../../utils/http/forwared';
@@ -93,7 +93,7 @@ export function socketServerRoutes(log: FastifyBaseLogger, socket: Socket, query
       const code = error instanceof BadParamsError ? 400 : error?.statusCode;
       const statusCode = Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
       if (statusCode === 429) blockedUntil = Date.now() + 1000 * Math.min(3600, Math.max(1, Number(error.payload?.retryAfter) || 1));
-      const payload = error instanceof QueryDataUnavailableError
+      const payload = (error instanceof QueryDataUnavailableError || error instanceof NeedPreFetchError)
         ? {statusCode: 503, message: error.message, payload: error.payload, requestId}
         : {statusCode, message: statusCode >= 500 ? 'Internal Server Error' : statusCode === 429 ? 'Too many requests.' : 'Invalid query request.', requestId};
       log.warn({event: 'public_query_failed', transport: 'websocket', actor: 'anonymous', requestId, statusCode});

@@ -1,5 +1,10 @@
 USE gharchive_dev;
-WITH stars_group_by_repo AS (
+WITH active_items AS (
+    SELECT ci.repo_id, ci.repo_name
+    FROM collection_items ci
+    JOIN collections c ON c.id = ci.collection_id
+    WHERE ci.collection_id = ${collection_id} AND c.public = 1 AND ci.deleted_at IS NULL
+), stars_group_by_repo AS (
     SELECT
         repo_id,
         COUNT(DISTINCT actor_login) AS prs
@@ -7,7 +12,7 @@ WITH stars_group_by_repo AS (
     WHERE
         type = 'WatchEvent'
         AND action = 'started'
-        AND repo_id IN (SELECT repo_id FROM collection_items ci WHERE collection_id = ${collection_id})
+        AND repo_id IN (SELECT repo_id FROM active_items)
     GROUP BY repo_id
 ), stars_group_by_period AS (
     SELECT
@@ -21,7 +26,7 @@ WITH stars_group_by_repo AS (
     WHERE
         type = 'WatchEvent'
         AND action = 'started'
-        AND repo_id IN (SELECT repo_id FROM collection_items ci WHERE collection_id = ${collection_id})
+        AND repo_id IN (SELECT repo_id FROM active_items)
         AND CASE
           WHEN ${period} = 'past_month' THEN created_at > DATE_SUB(CURRENT_DATE(), INTERVAL 2 MONTH)
           ELSE created_at > DATE_SUB(CURRENT_DATE(), INTERVAL 56 DAY)
@@ -62,7 +67,7 @@ SELECT
     -- The total stars of repo.
     IFNULL(sgr.prs, 0)                                     AS total
 FROM stars_group_by_repo sgr
-JOIN collection_items ci ON ci.collection_id = ${collection_id} AND sgr.repo_id = ci.repo_id
+JOIN active_items ci ON sgr.repo_id = ci.repo_id
 JOIN current_period_stars cps ON sgr.repo_id = cps.repo_id
 LEFT JOIN past_period_stars pps ON sgr.repo_id = pps.repo_id
 ORDER BY current_period_rank;
