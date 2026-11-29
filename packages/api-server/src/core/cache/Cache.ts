@@ -4,13 +4,8 @@ import {DateTime} from 'luxon'
 import pino from 'pino';
 import {cacheHitCounter, cacheQueryHistogram, measure} from '../../metrics';
 
-export class NeedPreFetchError extends Error {
-  readonly msg: string
-  constructor(message: string) {
-    super(message);
-    this.msg = message
-  }
-}
+import {NeedPreFetchError} from '../../utils/error';
+export {NeedPreFetchError} from '../../utils/error';
 
 export interface CachedData<T> {
   data: T;
@@ -80,7 +75,7 @@ export default class Cache<T> {
     // If cacheHours is 0, it means disable cache for this query.
     if (this.cacheHours === 0) {
       if (this.onlyFromCache) {
-        throw new NeedPreFetchError(`Query <${this.key}> requires prefetching but its cache is disabled.`);
+        throw new NeedPreFetchError();
       }
       this.log.info(`🔄 No cache for key: <${this.key}>.`);
       return await this.fetchDataFromDB(fallback);
@@ -100,7 +95,7 @@ export default class Cache<T> {
 
     // No cache hit, Fallback to fetch data from DB.
     if (this.onlyFromCache) {
-      throw new NeedPreFetchError(`Failed to get data from cache, query <${this.key}> can only be executed in advance.`)
+      throw new NeedPreFetchError()
     }
 
     return await this.fetchDataFromDB(fallback);
