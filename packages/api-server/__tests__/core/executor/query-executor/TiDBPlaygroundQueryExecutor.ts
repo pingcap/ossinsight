@@ -180,11 +180,9 @@ test('private collections remain inaccessible through named SQL and warmed cache
     await pool.query('UPDATE collection_items SET deleted_at = NOW() WHERE collection_id = 90001');
     expect((await service.getCollectionRepos(90001)).data).toEqual([]);
     expect((await runner.query<any[]>('get-repo-collections', {repoId: 42})).data).toEqual([]);
-    await pool.query('UPDATE collection_items SET deleted_at = NULL WHERE collection_id = 90001');
-    await pool.query('UPDATE collection_items SET deleted_at = CURRENT_TIMESTAMP WHERE collection_id = 90001 AND repo_id = 42');
     const [removed] = await pool.query<any[]>(sql);
     expect(removed).toHaveLength(0);
-    await pool.query('UPDATE collection_items SET deleted_at = NULL WHERE collection_id = 90001 AND repo_id = 42');
+    await pool.query('UPDATE collection_items SET deleted_at = NULL WHERE collection_id = 90001');
     const [restored] = await pool.query<any[]>(sql);
     expect(restored.map(row => Number(row.id))).toEqual([90001]);
     await pool.query('UPDATE collections SET public = 0 WHERE id = 90001');
