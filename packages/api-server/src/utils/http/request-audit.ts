@@ -12,6 +12,7 @@ export function registerRequestAudit(app: FastifyInstance) {
     if (request.headers.authorization || /^\/(?:q|queries|collections|v1|explorer|user|gh)(?:\/|$)/.test(request.routeOptions.url || '')) {
       reply.header('Cache-Control', 'no-store');
       reply.header('CDN-Cache-Control', 'no-store');
+      reply.header('Vercel-CDN-Cache-Control', 'no-store');
       reply.removeHeader('Expires');
     }
     return payload;

@@ -36,6 +36,23 @@ describe('suppressed accounts', () => {
     expect(kind('/api/q/orgs/overview?ownerId=4242')).toBe('data');
   });
 
+  it('checks every organization in a named query before dispatch', () => {
+    for (const route of ['/q', '/api/q', '/api/queries']) {
+      const query = route + '/organizations/list-merged-pr-creators';
+      expect(kind(query + '?orgs=allowed&orgs=Example-User')).toBe('data');
+      expect(kind(query + '?orgs=allowed&orgs=another-org')).toBeNull();
+    }
+  });
+
+  it('compares the numeric identity used by the data route', () => {
+    for (const value of ['004242', '4242.0', '4.242e3', '0x1092']) {
+      expect(suppression.isSuppressedAccountId(value)).toBe(true);
+    }
+    for (const value of ['4243', '4242.1', 'not-a-number', '']) {
+      expect(suppression.isSuppressedAccountId(value)).toBe(false);
+    }
+  });
+
   it('leaves every other request alone', () => {
     expect(kind('/analyze-user/someone-else')).toBeNull();
     expect(kind('/analyze/example-user-2/repo')).toBeNull();

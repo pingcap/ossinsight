@@ -1,7 +1,9 @@
 import pino from "pino";
+import {serviceLogPrivacy} from "@ossinsight/api-server";
 import LoggerOptions = pino.LoggerOptions;
 
 const opts: LoggerOptions = {
+  ...serviceLogPrivacy,
   base: {
     service: 'prefetch'
   },
@@ -23,7 +25,8 @@ const opts: LoggerOptions = {
             environment: process.env.NODE_ENV || 'production',
             tracesSampleRate: 1.0,
           },
-          tags: ['service']
+          tags: ['service'],
+          withLogRecord: false
         }
       }
     ]

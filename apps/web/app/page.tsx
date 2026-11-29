@@ -6,13 +6,15 @@ import ShareButtons from '@/components/ShareButtons';
 import AIHomeContent from './ai-home-content';
 import { getCategoryData, getTrendingForTreemap } from './ai-home-data';
 import { isStarRankingDegraded } from '@/lib/data-quality';
+import { isArchiveMode } from '@/lib/site-mode';
+import { ArchiveNotice } from './archive-notice';
 
 // Rendered per request: the AI treemap/category data is fetched server-side from
 // TiDB, and prerendering it at build time bakes in whatever the build host could
 // reach. Matches the treatment the analyze routes got in 06e1ff5.
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
+const LIVE_METADATA: Metadata = {
   title: {
     absolute: 'OSSInsight — AI Agent Analytics & Open Source GitHub Intelligence',
   },
@@ -36,7 +38,18 @@ export const metadata: Metadata = {
   },
 };
 
+const ARCHIVE_METADATA: Metadata = {
+  title: { absolute: 'OSSInsight has shut down' },
+  description: 'OSSInsight was shut down on December 4, 2026. Its GitHub event data is being published as free downloads.',
+};
+
+export async function generateMetadata(): Promise<Metadata> {
+  return isArchiveMode() ? ARCHIVE_METADATA : LIVE_METADATA;
+}
+
 export default async function HomePage() {
+  if (isArchiveMode()) return <ArchiveNotice />;
+
   // While star data is degraded the treemap is not rendered, so skip the
   // ~10 WatchEvent-derived queries that would feed it.
   const degraded = isStarRankingDegraded();
