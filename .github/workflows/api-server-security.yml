@@ -115,13 +115,13 @@ jobs:
       - run: pnpm --filter web test:security
       - run: pnpm --filter docs test:security
       - run: pnpm --filter @ossinsight/api-server test:runtime
-      - run: node --test scripts/lib/collection-store.test.mjs
       - name: Verify isolated collection sync dependencies
         run: |
           npm ci --prefix ops/collection-sync --ignore-scripts --no-fund
           npm audit --prefix ops/collection-sync --omit=dev --audit-level=high
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
+      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs
       - name: Verify Explorer cache and recommendation identities
         env:
           NODE_OPTIONS: --experimental-vm-modules
