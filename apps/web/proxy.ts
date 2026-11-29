@@ -4,6 +4,7 @@ import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
 import { budgetFailure, publicBudgetKind, publicClientIdentity, isPublicBudgetPath, type PublicBudgetKind } from './lib/request-policy';
 import { suppressedRequestKind } from './lib/suppressed-profiles';
+import { ARCHIVED_ENDPOINT_MESSAGE, archivedRouteKind, isArchiveMode, isArchiveOnlyPath } from './lib/site-mode';
 
 const limiters = new Map<string, Ratelimit>();
 
@@ -42,6 +43,26 @@ export async function proxy(request: NextRequest) {
   const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
   if (suppressed) return suppressedResponse(suppressed);
 
+  const archive = isArchiveMode();
+  if (archive) {
+    const archived = archivedRouteKind(request.nextUrl.pathname);
+    if (archived === 'data') {
+      return NextResponse.json({message: ARCHIVED_ENDPOINT_MESSAGE}, {
+        status: 410,
+        headers: {'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': 'noindex'},
+      });
+    }
+    if (archived === 'page') {
+      const home = request.nextUrl.clone();
+      home.pathname = '/';
+      home.search = '';
+      return NextResponse.redirect(home, 302);
+    }
+  } else if (isArchiveOnlyPath(request.nextUrl.pathname)) {
+    // The page streams, so notFound() inside it would still answer 200; send the request to no route instead.
+    return NextResponse.rewrite(new URL('/_archive-only-page', request.url));
+  }
+
   const development = process.env.NODE_ENV === 'development';
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
   const csp = contentSecurityPolicy(nonce, development);
@@ -52,7 +73,8 @@ export async function proxy(request: NextRequest) {
   const next = NextResponse.next({request: {headers}});
   next.headers.set('Content-Security-Policy', csp);
   if (!development) next.headers.set('Strict-Transport-Security', 'max-age=31536000');
-  if (request.method === 'OPTIONS' || development || !isPublicBudgetPath(request.nextUrl.pathname)) return next;
+  // The archive queries nothing, so it needs no request quota (and no Redis).
+  if (request.method === 'OPTIONS' || development || archive || !isPublicBudgetPath(request.nextUrl.pathname)) return next;
   const requestId = crypto.randomUUID();
   try {
     const kind = publicBudgetKind(request.nextUrl.pathname);

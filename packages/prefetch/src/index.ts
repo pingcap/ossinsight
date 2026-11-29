@@ -97,11 +97,11 @@ async function prefetch(options: Options) {
   const cacheBuilder = new CacheBuilder(logger, true, pool, shadowPool, config.QUERY_CACHE_KEY_PREFIX);
 
   // Init collection service.
-  const collectionService = new CollectionService(logger, tidbQueryExecutor, cacheBuilder);
+  const collectionService = new CollectionService(tidbQueryExecutor);
 
   // Init query runner.
   const queryLoader = new QueryLoader(logger);
-  const queryRunner = new QueryRunner(logger, cacheBuilder, queryLoader, tidbQueryExecutor, pool);
+  const queryRunner = new QueryRunner(logger, cacheBuilder, queryLoader, tidbQueryExecutor, pool, 'prefetch');
 
   // Load metadata.
   const queries = await queryLoader.loadQueries();

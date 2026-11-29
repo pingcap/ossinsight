@@ -1,10 +1,14 @@
-import {budgetFailure, publicClientIdentity} from '../request-policy';
+import {budgetFailure} from '../budget-failure';
+import {auditClientAddress} from '../server/request-audit';
 
 export async function checkExplorerQuota(headers: Headers): Promise<Response | undefined> {
   try {
-    const identity = publicClientIdentity(headers);
+    const {sourceIP} = auditClientAddress(headers);
+    if (sourceIP === 'unavailable') {
+      return unavailable();
+    }
     const {explorerRateLimit} = await import('../rate-limit');
-    const result = await explorerRateLimit.limit(identity);
+    const result = await explorerRateLimit.limit(sourceIP);
     const failure = budgetFailure(result);
     if (!failure) return;
     return Response.json({error: failure.status === 429 ? 'Too many requests. Please try again later.' : failure.message}, {
@@ -16,8 +20,12 @@ export async function checkExplorerQuota(headers: Headers): Promise<Response | u
       },
     });
   } catch {
-    return Response.json({error: 'Request quota temporarily unavailable.'}, {
-      status: 503, headers: {'Retry-After': '5', 'Cache-Control': 'no-store'},
-    });
+    return unavailable();
   }
+}
+
+function unavailable() {
+  return Response.json({error: 'Request quota temporarily unavailable.'}, {
+    status: 503, headers: {'Retry-After': '5', 'Cache-Control': 'no-store'},
+  });
 }

@@ -20,6 +20,14 @@ test('the Explorer budget only uses the canonical gateway address', async () => 
   expect(limit).toHaveBeenCalledWith('2001:db8::7');
 });
 
+test('a Vercel deployment uses its platform address for the quota', async () => {
+  process.env.VERCEL = '1';
+  limit.mockResolvedValue({success: true, limit: 3, remaining: 2, reset: Date.now(), pending: Promise.resolve()});
+  const headers = new Headers({'x-forwarded-for': '192.0.2.5', 'x-gateway-client': '192.0.2.9'});
+  expect(await checkExplorerQuota(headers)).toBeUndefined();
+  expect(limit).toHaveBeenCalledWith('192.0.2.5');
+});
+
 test('missing identity and unavailable quota stop Explorer work', async () => {
   expect((await checkExplorerQuota(new Headers({'x-real-ip': '192.0.2.7'})))?.status).toBe(503);
   expect(limit).not.toHaveBeenCalled();
