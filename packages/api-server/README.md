@@ -71,6 +71,8 @@ as trusted. Public clients cannot choose their quota identity with IP headers.
 
 Set the same private `SUPPRESSED_GITHUB_ACCOUNTS` list on the web and API runtimes and restart both when the list changes. Public named queries and v1 results apply it after data retrieval, including cache hits. The policy handles account IDs and logins, repository owners, and grouped contributor and participant logins. Historical aggregate counts can still include past activity. When a new query returns an account under a different column name, add its identity mapping and a response test.
 
+The authenticated `POST /q/playground` route applies configured account removals to the five public analytics sources before aggregates, joins or aliases are evaluated. The API and its shadow database reader need SELECT on repository metadata when filtering events, topics or trending repositories. Topics without resolvable repository ownership are omitted while removals are configured. The response contains the scoped SQL submitted for execution and never includes the private bind values. Database operators should restrict access to statement diagnostics, including any logging of bound parameters.
+
 Collection-bearing catalog results retain their configured cache and prefetch-only
 policy. Before returning cached trending/collection results, the API refreshes
 public collection names and memberships with bounded metadata lookups; revoked
