@@ -37,6 +37,18 @@ const TITLE_STYLES = {
 } as const;
 
 export default function ChartTemplate (props: ChartTemplateProps) {
+  const quality = getWidgetDataQuality(props.name);
+  if (quality === 'blocked') {
+    const level = props.titleLevel ?? 'h4';
+    return <div>
+      {props.title && React.createElement(level, { className: TITLE_STYLES[level] }, props.title)}
+      <DataQualityNotice />
+    </div>;
+  }
+  return <AvailableOrgChart {...props} tainted={quality === 'tainted'} />;
+}
+
+function AvailableOrgChart (props: ChartTemplateProps & { tainted: boolean }) {
   const {
     name,
     searchParams = {},
@@ -97,7 +109,7 @@ export default function ChartTemplate (props: ChartTemplateProps) {
           {sql && <ShowSQLInline sql={sql} queryName={queryName} queryParams={queryParams} />}
         </div>
       )}
-      {getWidgetDataQuality(name) === 'tainted' && (
+      {props.tainted && (
         <DataQualityNotice variant="inline" className="mb-3" />
       )}
       <div
