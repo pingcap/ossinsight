@@ -120,6 +120,11 @@ jobs:
           npm audit --prefix ops/collection-sync --omit=dev --audit-level=high
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
+      - name: Verify Explorer cache and recommendation identities
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
+        working-directory: packages/api-server
+        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts
       - name: Verify TiDB execution and database grants
         env:
           NODE_OPTIONS: --experimental-vm-modules
