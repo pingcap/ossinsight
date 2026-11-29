@@ -3,6 +3,7 @@ import pino from 'pino';
 import Cache, {NeedPreFetchError} from '../../src/core/cache/Cache';
 import {QueryRunner} from '../../src/core/runner/query/QueryRunner';
 import queryRoute from '../../src/routes/q';
+import {errorHandler} from '../../src/utils/http/error-handler';
 import explainRoute from '../../src/routes/q/explain/_queryName';
 
 const logger = pino({level: 'silent'});
@@ -134,4 +135,67 @@ test.each([`/q/${name}`, `/q/explain/${name}`])('%s does not echo another HTTP c
     expect(second.body).not.toMatch(/privateNote|first-caller|second-caller/);
     expect(execute).toHaveBeenCalledTimes(1);
   } finally {await app.close();}
+});
+
+
+test('a public array request reads the scheduled object result in field order without a write', async () => {
+  const {runner, storage, execute, provider} = fixture({onlyFromCache: true});
+  execute.mockResolvedValueOnce([[{second: 'two', first: null}], [{name: 'first'}, {name: 'second'}]] as any);
+  await runner.query(name, {}, {refreshCache: true, ignoreOnlyFromCache: true});
+  const result = await runner.query(name, {format: 'array'});
+  expect(result.data).toEqual([[null, 'two']]);
+  expect((await runner.query(name, {})).data).toEqual([{second: 'two', first: null}]);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(provider.set).toHaveBeenCalledTimes(1);
+  expect(storage.size).toBe(1);
+});
+
+test.each([
+  {fields: [{name: 'id'}, {name: 'id'}]}, {fields: [{name: 'other'}]}, {fields: [null]}, {fields: 'old-format'},
+])(
+  'unrepresentable prefetched columns never trigger a live query', async ({fields}) => {
+    const {runner, storage, execute} = fixture({onlyFromCache: true});
+    await runner.query(name, {}, {refreshCache: true, ignoreOnlyFromCache: true});
+    const [key, saved] = [...storage][0];
+    storage.set(key, JSON.stringify({...JSON.parse(saved), fields}));
+    await expect(runner.query(name, {format: 'array'})).rejects.toBeInstanceOf(NeedPreFetchError);
+    expect(execute).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('the public query endpoint returns a safe 503 on a genuine prefetch miss', async () => {
+  const {runner, execute, provider} = fixture({onlyFromCache: true});
+  const app = Fastify();
+  app.setErrorHandler(errorHandler);
+  app.decorate('queryRunner', runner);
+  await app.register(queryRoute, {prefix: '/q'});
+  try {
+    for (const suffix of ['', '?format=array']) {
+      const response = await app.inject('/q/' + name + suffix);
+      expect(response.statusCode).toBe(503);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.json()).toEqual({message: 'This query has no precomputed result available.'});
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(provider.set).not.toHaveBeenCalled();
+  } finally {
+    await app.close();
+  }
+});
+
+test.each([false, true])('the public reader filters account identities from precomputed rows (array=%s)', async array => {
+  const old = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'removed-fixture:42';
+  try {
+    const {runner, execute, storage} = fixture({onlyFromCache: true});
+    execute.mockResolvedValueOnce([[{actor_login: 'removed-fixture'}, {actor_login: 'visible'}], [{name: 'actor_login'}]] as any);
+    await runner.query(name, {}, {refreshCache: true, ignoreOnlyFromCache: true, allowPrivate: true});
+    const result = await runner.query(name, array ? {format: 'array'} : {});
+    expect(result.data).toEqual(array ? [['visible']] : [{actor_login:'visible'}]);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect([...storage.values()][0]).toContain('removed-fixture');
+  } finally {
+    if (old === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = old;
+  }
 });

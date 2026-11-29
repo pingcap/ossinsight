@@ -5,6 +5,7 @@
   "description": "Serves next.ossinsight.io widget images during and after the OSSInsight shutdown.",
   "scripts": {
     "check-types": "tsc --noEmit",
+    "refresh-snapshots": "tsx scripts/refresh-snapshots.ts",
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {

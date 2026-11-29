@@ -69,6 +69,10 @@ as trusted. Public clients cannot choose their quota identity with IP headers.
 
 ### Public query transport limits
 
+Set the same private `SUPPRESSED_GITHUB_ACCOUNTS` list on the web and API runtimes and restart both when the list changes. Public named queries and v1 results apply it after data retrieval, including cache hits. The policy handles account IDs and logins, repository owners, and grouped contributor and participant logins. Historical aggregate counts can still include past activity. When a new query returns an account under a different column name, add its identity mapping and a response test.
+
+The authenticated `POST /q/playground` route applies configured account removals to the five public analytics sources before aggregates, joins or aliases are evaluated. The API and its shadow database reader need SELECT on repository metadata when filtering events, topics or trending repositories. Topics without resolvable repository ownership are omitted while removals are configured. The response contains the scoped SQL submitted for execution and never includes the private bind values. Database operators should restrict access to statement diagnostics, including any logging of bound parameters.
+
 Collection-bearing catalog results retain their configured cache and prefetch-only
 policy. Before returning cached trending/collection results, the API refreshes
 public collection names and memberships with bounded metadata lookups; revoked
@@ -124,6 +128,17 @@ UserInfo request runs outside the transaction, has a five-second deadline, canno
 redirect its bearer token, and must return the authenticated subject. Existing
 bindings do not require a UserInfo request.
 
+### Named query budgets
+
+Public HTTP and socket named queries use a 30-second statement ceiling on the primary
+and shadow TiDB connections. A smaller existing session or caller budget is preserved.
+Managed prefetch uses its queue's configured deadline, up to 240 seconds.
+
+The API reads existing shared cache entries. New request parameter combinations use
+process-local storage, capped per provider at 128 entries of 64 KiB each for up to
+60 seconds. Only managed prefetch publishes new named-query results to the shared
+tables. Prefetch-only queries still require an existing shared result.
+
 ### Operations access and audit records
 
 Configure a `metrics:read` grant for each scraper and a separate `schema:read`
@@ -158,6 +173,10 @@ or repeated keywords return an uncached 400 before SQL. All prefix predicates us
 bound, escaped parameters with explicit `ESCAPE '!'`; equality comparisons retain
 the original term. Empty terms and existing recommendation keywords retain their
 database-free responses.
+
+### Structured model responses
+
+Playground SQL and Explorer answers use JSON object responses. Prompt releases can omit `stop`. The service ignores legacy stop strings so ordinary text such as issue numbers and language names can be returned intact. Streamed and non-streamed answers are accepted only after normal model completion and strict JSON parsing. Existing query authorization applies before an answer is returned.
 
 ### Query cache rollout
 

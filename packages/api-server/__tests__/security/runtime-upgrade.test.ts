@@ -1,3 +1,4 @@
+import {accountStatusFixture} from '../helpers/account-status';
 import {grant} from '../helpers/operator-grants';
 import Fastify from 'fastify';
 import fp from 'fastify-plugin';
@@ -21,6 +22,7 @@ async function authenticationApp(key?: string, domain?: string) {
   app.decorate('config', {AUTH0_SECRET: key, AUTH0_DOMAIN: domain, AUTH0_AUDIENCE: audience});
   await app.register(fp(async () => {}, {name: '@fastify/env'}));
   registerRequestAudit(app);
+  await app.register(accountStatusFixture);
   await app.register(auth0);
   app.get('/private', {preValidation: app.authenticate}, async request => ({actor: request.securityActor}));
   return app;

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { SUNSET_ANNOUNCEMENT_PATH, SUNSET_DATE_LABEL } from '@repo/site-shell/src/sunset-banner';
+import { DATA_CUTOFF_LABEL, DATASET_HUB_URL, isArchiveMode } from '@/lib/site-mode';
 
 export const metadata: Metadata = {
   title: 'Download the OSSInsight dataset',
@@ -15,19 +16,40 @@ const TABLES: Array<{ name: string; contents: string }> = [
 ];
 
 export default function DataPage() {
+  const archived = isArchiveMode();
   return (
     <main className="min-h-[calc(100vh-var(--site-header-height))] bg-[#1a1a1b] text-white">
       <div className="mx-auto w-full max-w-3xl px-6 py-16">
         <h1 className="text-3xl font-semibold">Download the OSSInsight dataset</h1>
-        <p className="mt-4 text-base leading-relaxed text-white/70">
-          OSSInsight shuts down on {SUNSET_DATE_LABEL}. The data behind it will be published as Parquet files
-          that anyone can download. This page will list the files as they are published and stays online after
-          the shutdown.
-        </p>
+        {archived ? (
+          <p className="mt-4 text-base leading-relaxed text-white/70">
+            OSSInsight shut down on {SUNSET_DATE_LABEL}. The data behind it, up to {DATA_CUTOFF_LABEL}, is being
+            published as Parquet files that anyone can download from{' '}
+            <a className="underline underline-offset-2" href={DATASET_HUB_URL} rel="noreferrer noopener" target="_blank">
+              OSSInsight on Hugging Face
+            </a>
+            . This page lists the files as they are published.
+          </p>
+        ) : (
+          <p className="mt-4 text-base leading-relaxed text-white/70">
+            OSSInsight shuts down on {SUNSET_DATE_LABEL}. The data behind it will be published as Parquet files
+            that anyone can download. This page will list the files as they are published and stays online after
+            the shutdown.
+          </p>
+        )}
 
         <div className="mt-8 rounded-lg border border-[#ffe895]/40 bg-[#ffe895]/10 px-5 py-4 text-sm leading-relaxed text-[#ffe895]">
-          <strong>No files are published yet.</strong> The export is being prepared. Because of its size, the full
-          set may be completed after {SUNSET_DATE_LABEL}.
+          {archived ? (
+            <>
+              <strong>The files are being published.</strong> Because of the size of the export, the full set will be
+              completed after {SUNSET_DATE_LABEL}.
+            </>
+          ) : (
+            <>
+              <strong>No files are published yet.</strong> The export is being prepared. Because of its size, the full
+              set may be completed after {SUNSET_DATE_LABEL}.
+            </>
+          )}
         </div>
 
         <h2 className="mt-12 text-xl font-semibold">What will be included</h2>
