@@ -30,9 +30,16 @@ vercel deploy --prod
 
 ## Shutdown day
 
-1. Add `api.ossinsight.io` to the project. If Vercel asks for a TXT verification record, add it to the existing `_vercel.ossinsight.io` TXT record without removing the values already there.
-2. In DNS, replace the `api.ossinsight.io` records with a CNAME to `cname.vercel-dns.com`. A CNAME cannot share its name with other records, so the old address record and the CAA record on that name go in the same change. The CAA record only allows Amazon to issue certificates, which would also stop Vercel from issuing one.
-3. Check that `curl -si https://api.ossinsight.io/gh/repo/pingcap/tidb` returns 410 from Vercel (`server: Vercel`).
+Done ahead of time, on November 28, 2026, without touching traffic:
+
+- `api.ossinsight.io` is added to the project and verified through the `_vercel.ossinsight.io` TXT record, which holds one value per domain; add new values without removing the others.
+- The CAA record on `api.ossinsight.io` allows `letsencrypt.org` as well as `amazon.com`, and Vercel issued the certificate through a DNS challenge (`vercel certs issue api.ossinsight.io --challenge-only`, then a TXT record at `_acme-challenge.api.ossinsight.io`). Vercel renews it on its own once traffic points at Vercel.
+- `curl --resolve api.ossinsight.io:443:76.76.21.21 https://api.ossinsight.io/v1/trends/repos` already returns the 410 from Vercel.
+
+On the day:
+
+1. In DNS, replace the `api.ossinsight.io` records with a CNAME to `cname.vercel-dns.com`. A CNAME cannot share its name with other records, so the old address record and the CAA record on that name go in the same change.
+2. Check that `curl -si https://api.ossinsight.io/gh/repo/pingcap/tidb` returns 410 from Vercel (`server: Vercel`).
 
 To roll back, restore the previous records. Keep the old servers until the switch has been checked.
 
