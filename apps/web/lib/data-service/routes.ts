@@ -1,3 +1,4 @@
+import {hasSuppressedParameter, isSuppressedLogin, isSuppressedRepoName, visibleRows} from '../suppressed-profiles';
 import { isPublicQuery, validateQueryName, validateCollectionId } from '@ossinsight/types';
 import { DateTime } from 'luxon';
 import { Liquid } from 'liquidjs';
@@ -66,6 +67,9 @@ export async function runQuery(queryName: string, searchParams: URLSearchParams,
     throw new APIError('Endpoint not found.', 404);
   }
 
+  const endpoint = await loadEndpoint(queryName);
+  if (!isPublicQuery(queryName, endpoint.config)) throw new APIError('Endpoint not found.', 404);
+
   // Star-data incident gate (see @/lib/data-quality): rankings built on
   // WatchEvent rows must not be served at all; other event-derived queries
   // run, but their responses carry a machine-readable data_quality marker.
@@ -74,10 +78,8 @@ export async function runQuery(queryName: string, searchParams: URLSearchParams,
     throw new DegradedDataError(queryName);
   }
 
-  const endpoint = await loadEndpoint(queryName);
-  if (!isPublicQuery(queryName, endpoint.config)) throw new APIError('Endpoint not found.', 404);
   const queryParams = getSearchParams(searchParams);
-  await authorizeCollectionQuery(endpoint.config, queryParams, signal);
+  await authorizePublicQuery(endpoint.config, queryParams, signal);
   const result = queryName === 'trending-repos'
     ? await runTrendingReposQuery(endpoint.config, endpoint.sql, queryParams, signal)
     : await executeEndpoint(queryName, endpoint.config, endpoint.sql, queryParams, undefined, signal);
@@ -86,7 +88,7 @@ export async function runQuery(queryName: string, searchParams: URLSearchParams,
     query: queryName,
     params: result.params,
     sql: result.sql,
-    data: result.data,
+    data: visibleRows(result.data, Object.keys(result.types ?? {})),
     requestedAt: result.requestedAt,
     finishedAt: result.finishedAt,
     spent: result.spent,
@@ -111,7 +113,7 @@ export async function explainQuery(queryName: string, searchParams: URLSearchPar
   const endpoint = await loadEndpoint(queryName);
   if (!isPublicQuery(queryName, endpoint.config)) throw new APIError('Endpoint not found.', 404);
   const queryParams = getSearchParams(searchParams);
-  await authorizeCollectionQuery(endpoint.config, queryParams, signal);
+  await authorizePublicQuery(endpoint.config, queryParams, signal);
   const context = prepareQueryContext(endpoint.config, queryParams);
   const sql = await templateEngine.parseAndRender(applyLegacyQueryParameters(endpoint.config, endpoint.sql, context), context);
   // Note: EXPLAIN cannot use parameterized queries for the statement itself,
@@ -132,7 +134,8 @@ export async function explainQuery(queryName: string, searchParams: URLSearchPar
   };
 }
 
-async function authorizeCollectionQuery(config: Parameters<typeof prepareQueryContext>[0], params: Record<string, unknown>, signal?: AbortSignal) {
+async function authorizePublicQuery(config: Parameters<typeof prepareQueryContext>[0], params: Record<string, unknown>, signal?: AbortSignal) {
+  if (hasSuppressedParameter(params, config.params)) throw new APIError('Endpoint not found.', 404);
   const parameter = config.params?.find(param => param.name === 'collectionId');
   if (!parameter) return;
   let id: number;
@@ -184,7 +187,8 @@ async function runTrendingReposQuery(
 }
 
 async function refreshCollectionNames(result: QueryResult, signal?: AbortSignal): Promise<QueryResult> {
-  const ids = result.data.map(row => Number(row.repo_id)).filter(Number.isSafeInteger).slice(0, 100);
+  const visible = result.data.filter(row => !isSuppressedRepoName(row.repo_name));
+  const ids = visible.map(row => Number(row.repo_id)).filter(Number.isSafeInteger).slice(0, 100);
   const names = new Map<string, string>();
   if (ids.length) {
     const {rows} = await executeRows(`SELECT ci.repo_id, GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ',') AS names
@@ -193,7 +197,13 @@ async function refreshCollectionNames(result: QueryResult, signal?: AbortSignal)
     for (const row of rows) names.set(String(row.repo_id), String(row.names));
   }
   // Overwrite every cached collection projection, including when it is now private.
-  return {...result, data: result.data.map(row => ({...row, collection_names: names.get(String(row.repo_id)) || null}))};
+  return {...result, data: visible.map(row => ({
+    ...row,
+    ...(typeof row.contributor_logins === 'string' ? {
+      contributor_logins: row.contributor_logins.split(',').filter((login: string) => !isSuppressedLogin(login.trim())).join(','),
+    } : {}),
+    collection_names: names.get(String(row.repo_id)) || null,
+  }))};
 }
 
 function getTrendingReposCacheKey(params: Record<string, any>) {

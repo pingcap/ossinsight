@@ -22,6 +22,12 @@ fields have been removed. They never granted access. Product-level JWT checks an
 [Explorer security](../explorer-security/README.md) apply independently of operator access. Old environment files may drop the unused keys on
 their next normal update.
 
+## Product account suspension
+
+Every Auth0-authenticated API request checks the verified provider identity against the local account before the handler runs. A database administrator can set `sys_users.enable` to `0` to suspend access. Confirm the user ID and its provider binding before making the change. Re-enable the same row to restore access. The next authenticated request reads this state, including requests made with an unexpired Auth0 token. To stop issuing tokens or revoke the identity across applications, use the identity provider's account controls as well.
+
+The legacy `sys_users.role` column is profile metadata. Explorer publishing checks its own server-side curation grants. Operational routes use a separately configured operator credential. Both checks apply to profiles with either the `user` or `admin` value.
+
 ## Credentials and rotation
 
 API, prefetch and worker processes each read their own `OPERATIONS_TOKEN`.

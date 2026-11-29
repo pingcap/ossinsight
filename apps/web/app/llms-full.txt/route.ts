@@ -1,6 +1,7 @@
 import {withRequestAudit} from '@/lib/server/route-audit';
 import { listCollections, getCollectionRanking } from '@/lib/server/internal-api';
 import { toCollectionSlug } from '@/lib/collections';
+import { ARCHIVED_LLMS_TXT, isArchiveMode } from '@/lib/site-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,9 @@ const AI_COLLECTION_KEYWORDS = [
 ];
 
 async function handleGET() {
+  if (isArchiveMode()) {
+    return new Response(ARCHIVED_LLMS_TXT, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
   const sections: string[] = [];
 
   sections.push(`# OSSInsight — Full Documentation

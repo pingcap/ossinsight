@@ -10,7 +10,7 @@ const config = {model:'gpt-4o-mini',stop:[],max_tokens:500,temperature:0,top_p:1
 function bot(answer: any) {
   const manager = {getPrompt: jest.fn().mockResolvedValue([messages,config])} as unknown as PromptManager;
   const service = new BotService(log,'test-key',manager);
-  (service as any).openai.chat.completions.create = jest.fn().mockResolvedValue({choices:[{message:{content:JSON.stringify(answer)}}]});
+  (service as any).openai.chat.completions.create = jest.fn().mockResolvedValue({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]});
   return service;
 }
 
@@ -116,4 +116,23 @@ test('ordinary explorer does not send questions to unused retrieval services', a
   (service as any).openai.chat.completions.create = jest.fn().mockResolvedValue({choices:[]});
   await service.questionToAnswerInNonStream('stats');
   expect(provider.provide).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['stop', '{"RQ":"an ordinary issue"'],
+  ['length', '{"RQ":"an ordinary issue"}'],
+  [null, '{"RQ":"an ordinary issue"}'],
+])('incomplete model replies produce no result or callback (%s)', async (reason, text) => {
+  const service = bot({});
+  const completion = (service as any).openai.chat.completions.create;
+  completion.mockResolvedValue({choices:[{finish_reason:reason, message:{content:text}}]});
+  await expect(service.questionToSQL(log as any, 'issue summary', {repo_id:42})).rejects.toThrow();
+  await expect(service.questionToAnswerInNonStream('issue summary')).rejects.toThrow();
+  completion.mockResolvedValue((async function* () {
+    yield {choices:[{finish_reason:reason, delta:{content:text}}]};
+    yield {choices:[]};
+  })());
+  const callback = jest.fn();
+  await expect(service.questionToAnswerInStream('issue summary', callback)).rejects.toThrow();
+  expect(callback).not.toHaveBeenCalled();
 });

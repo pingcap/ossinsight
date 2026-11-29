@@ -77,9 +77,8 @@ export class TiDBDataService {
         const endTime = DateTime.now();
         const duration = endTime.diff(startTime, 'seconds').seconds;
         this.logger.info({
-          targetURL,
-          endpointName,
-        }, `✅ Finished request to TiDB Data Service (endpoint: ${endpointName}), cost: ${duration} s.`);
+          duration,
+        }, 'TiDB Data Service request finished.');
         return res;
       });
     });

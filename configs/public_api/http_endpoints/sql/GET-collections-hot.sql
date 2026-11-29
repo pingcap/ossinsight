@@ -2,6 +2,7 @@ USE gharchive_dev;
 WITH top_20_collections AS (
 	SELECT c.id, c.name, c.past_month_visits
 	FROM collections c
+	WHERE c.public = 1
 	ORDER BY c.past_month_visits DESC
 	LIMIT 20
 )
@@ -21,6 +22,7 @@ FROM (
 		(ci.last_2nd_month_rank - ci.last_month_rank) AS repo_rank_changes
 	FROM collection_items ci
 	JOIN top_20_collections tc ON ci.collection_id = tc.id
+	WHERE ci.deleted_at IS NULL
 ) sub
 WHERE `rank` <= 3
 ORDER BY visits DESC;
