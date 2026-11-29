@@ -172,6 +172,10 @@ bound, escaped parameters with explicit `ESCAPE '!'`; equality comparisons retai
 the original term. Empty terms and existing recommendation keywords retain their
 database-free responses.
 
+### Structured model responses
+
+Playground SQL and Explorer answers use JSON object responses. Prompt releases can omit `stop`. The service ignores legacy stop strings so ordinary text such as issue numbers and language names can be returned intact. Streamed and non-streamed answers are accepted only after normal model completion and strict JSON parsing. Existing query authorization applies before an answer is returned.
+
 ### Query cache rollout
 
 Version 3 query keys include the database endpoint, schema and account, environment,

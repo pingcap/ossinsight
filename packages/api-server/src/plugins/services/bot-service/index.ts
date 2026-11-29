@@ -10,7 +10,6 @@ import fp from "fastify-plugin";
 import pino from "pino";
 import { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { enforceSQLPolicy, positiveId } from "../../../core/playground/sql-policy";
-import {jsonrepair} from "jsonrepair";
 import OpenAI from "openai";
 
 declare module 'fastify' {
@@ -35,6 +34,22 @@ export default fp(async (app) => {
 });
 
 const tableColumnRegexp = /(?<table_name>.+)\.(?<column_name>.+)/;
+
+function parseCompletedObject(text: string, finishReason: string | null | undefined): Record<string, any> {
+    if (finishReason !== 'stop') {
+        throw new BotResponseGenerateError('The model did not finish the JSON response', null);
+    }
+    let value: unknown;
+    try {
+        value = JSON.parse(text);
+    } catch {
+        throw new BotResponseParseError('The model returned invalid JSON', null);
+    }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new BotResponseParseError('The model response must be a JSON object', null);
+    }
+    return value as Record<string, any>;
+}
 
 export class BotService {
     private readonly openai: OpenAI;
@@ -87,7 +102,7 @@ export class BotService {
         if (Array.isArray(choices)) {
             const content = choices?.[0]?.message?.content;
             if (!content) return null;
-            const result = JSON.parse(content);
+            const result = parseCompletedObject(content, choices[0].finish_reason);
             if (result.sql === null) return null;
             return enforceSQLPolicy(result.sql, {
                 scope: { field: 'repo_id', id: positiveId(context.repo_id) },
@@ -115,12 +130,13 @@ export class BotService {
         });
         // Buffer the complete object: partial SQL is never a validated answer.
         let text = '';
+        let finishReason: string | null = null;
         for await (const chunk of response) {
             const choice = chunk.choices[0];
-            if (choice?.finish_reason === 'length') throw new BotResponseGenerateError('Answer exceeded token limit', text);
+            if (choice?.finish_reason != null) finishReason = choice.finish_reason;
             text += choice?.delta?.content ?? '';
         }
-        const object = JSON.parse(jsonrepair(text));
+        const object = parseCompletedObject(text, finishReason);
         const answer: any = {};
         for (const [key, value] of Object.entries(object)) this.setAnswerValue(question, answer, key, value);
         for (const [key, value] of Object.entries(answer)) await callback(answer, key, value);
@@ -155,8 +171,7 @@ export class BotService {
 
             if (Array.isArray(choices) && choices[0]?.message?.content) {
                 responseText = choices[0]?.message?.content;
-                const repaired = jsonrepair(responseText);
-                const obj = JSON.parse(repaired);
+                const obj = parseCompletedObject(responseText, choices[0].finish_reason);
                 const answer: any = {};
                 for (const [key, value] of Object.entries(obj)) {
                     this.setAnswerValue(question, answer, key, value);
@@ -166,6 +181,7 @@ export class BotService {
                 return [null, responseText]
             }
         } catch (err: any) {
+            if (err instanceof BotResponseParseError || err instanceof BotResponseGenerateError) throw err;
             if (err instanceof SyntaxError) {
                 throw new BotResponseParseError(`Failed to parse the answer (in non-stream mode): ${err.message}`, responseText, err);
             } else {
