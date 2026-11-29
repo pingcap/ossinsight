@@ -14,7 +14,7 @@ function segment(value: string | undefined): string | undefined {
 
 /** Query parameters that name an account, by id or by login, anywhere in this app's data routes. */
 const ACCOUNT_ID_PARAMS = new Set(['userid', 'user_id', 'ownerid', 'owner_id']);
-const ACCOUNT_LOGIN_PARAMS = new Set(['login', 'username', 'owner', 'user']);
+const ACCOUNT_LOGIN_PARAMS = new Set(['login', 'username', 'owner', 'user', 'orgs']);
 
 export function createSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
   const {isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName} = accountSuppression(accounts);

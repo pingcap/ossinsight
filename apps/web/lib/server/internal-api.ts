@@ -459,8 +459,13 @@ export async function searchCollections(
   };
 }
 
+async function runCollectionRepoQuery(name: string, params: URLSearchParams, signal?: AbortSignal) {
+  const result = await runQuery(name, params, signal);
+  return {...result, data: result.data.filter((row: {repo_name?: string}) => !isSuppressedRepoName(row.repo_name))};
+}
+
 export async function getHotCollections(signal?: AbortSignal) {
-  return runQuery('recent-hot-collections', new URLSearchParams(), signal);
+  return runCollectionRepoQuery('recent-hot-collections', new URLSearchParams(), signal);
 }
 
 export async function listCollectionPreviewRepos(
@@ -531,8 +536,7 @@ export async function getCollectionRanking(
   range: CollectionRankRange,
   signal?: AbortSignal,
 ) {
-  const result = await runQuery(getCollectionRankingQueryName(metric, range), toCollectionSearchParams(collectionId), signal);
-  return {...result, data: result.data.filter((row: {repo_name?: string}) => !isSuppressedRepoName(row.repo_name))};
+  return runCollectionRepoQuery(getCollectionRankingQueryName(metric, range), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionRanking(
@@ -549,7 +553,7 @@ export async function getCollectionHistory(
   metric: CollectionMetric,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionHistoryQueryName(metric), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionHistoryQueryName(metric), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionHistory(
@@ -565,7 +569,7 @@ export async function getCollectionHistoryRank(
   metric: CollectionMetric,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionHistoryRankQueryName(metric), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionHistoryRankQueryName(metric), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionHistoryRank(
