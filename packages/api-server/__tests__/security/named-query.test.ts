@@ -87,3 +87,26 @@ describe('row limits in the organization ranking queries', () => {
     }
   });
 });
+
+describe('legacy top-contributor row limits', () => {
+  test.each(['analyze-recent-top-contributors', 'analyze-repo-top-contributors'])('%s uses the same limit in both catalogs', async name => {
+    const parser = new QueryLegacyParser();
+    const root = resolve(__dirname, '../../../..');
+    for (const catalog of ['configs/queries', 'apps/web/lib/data-service/endpoints']) {
+      const dir = resolve(root, catalog, name);
+      const config = JSON.parse(readFileSync(resolve(dir, 'params.json'), 'utf8'));
+      const template = readFileSync(resolve(dir, 'template.sql'), 'utf8');
+      for (const limit of [undefined, '1', 1000]) {
+        const values = {repoId: 42, limit};
+        const web = applyLegacyQueryParameters(config, template, prepareQueryContext(config, values));
+        expect(await parser.parse(template, config, values)).toBe(web);
+        expect(web.trim()).toMatch(new RegExp(`LIMIT\\s+${limit ?? 5}$`, 'i'));
+      }
+      for (const limit of [0, '01', '1e2', 1.5, 1001]) {
+        const values = {repoId: 42, limit};
+        expect(() => prepareQueryContext(config, values)).toThrow();
+        await expect(parser.parse(template, config, values)).rejects.toThrow();
+      }
+    }
+  });
+});
