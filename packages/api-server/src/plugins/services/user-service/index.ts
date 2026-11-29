@@ -14,6 +14,10 @@ import Axios from "axios";
 import {Auth0User, Auth0UserInfo, Auth0UserMetadata, parseAuth0User} from "../../auth/auth0";
 
 declare module "fastify" {
+  interface FastifyRequest {
+    activeAccountId?: number;
+  }
+
   interface FastifyInstance {
     userService: UserService;
   }
@@ -32,6 +36,7 @@ export interface UserProfile extends RowDataPacket {
   enable: boolean;
 }
 
+// Legacy profile metadata. Product curation and operator access have separate grants.
 export enum UserRole {
   USER = "user",
   ADMIN = "admin",
@@ -69,6 +74,7 @@ export enum ProviderType {
 
 export default fp(
   async (app) => {
+    app.decorateRequest("activeAccountId");
     app.decorate(
       "userService",
       new UserService(app.config, app.log, app.mysql)
@@ -145,7 +151,7 @@ export class UserService {
 
   async getUserIdOrCreate(req: FastifyRequest<any>): Promise<number> {
     const { sub, metadata } = parseAuth0User(req.user as Auth0User);
-    const userId = await this.findOrCreateUserByAccount(
+    const userId = req.activeAccountId ?? await this.findOrCreateUserByAccount(
       { ...metadata, sub },
       req.headers.authorization,
     );
@@ -211,7 +217,7 @@ export class UserService {
 
   async checkAccountStatus(request: FastifyRequest): Promise<void> {
     const identity = accountIdentity((request.user as Auth0User)?.sub);
-    await this.readActiveBinding(identity);
+    request.activeAccountId = await this.readActiveBinding(identity);
   }
 
   private async readActiveBinding(identity: [string, string], connection?: Pick<MySQLPromisePool, 'query'>): Promise<number | undefined> {
