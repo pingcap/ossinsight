@@ -40,7 +40,7 @@ export default class Cache<T> {
     if (!runningCaches) { runningCaches = new Map(); providerCaches.set(this.cacheProvider, runningCaches); }
     // Only running one at the same time when multiple same query with same params.
     if (runningCaches.has(this.key)) {
-      this.log.info(`Wait for previous same cache query <${this.key}>.`, )
+      this.log.info(`Waiting for an identical cache query.`, )
       return await runningCaches.get(this.key)!._data as never
     }
 
@@ -68,7 +68,7 @@ export default class Cache<T> {
   private async loadInternal(fallback: () => Promise<CachedData<T>>): Promise<CachedResult<T>> {
     // Initiative refresh query will ignore cache.
     if (this.refreshCache) {
-      this.log.info(`🔄 Initiative refresh query for key: <${this.key}>.`);
+      this.log.info(`🔄 Refreshing the cached query.`);
       return await this.fetchDataFromDB(fallback);
     }
 
@@ -77,7 +77,7 @@ export default class Cache<T> {
       if (this.onlyFromCache) {
         throw new NeedPreFetchError();
       }
-      this.log.info(`🔄 No cache for key: <${this.key}>.`);
+      this.log.info(`🔄 Query caching disabled.`);
       return await this.fetchDataFromDB(fallback);
     }
 
@@ -85,12 +85,12 @@ export default class Cache<T> {
     try {
       const cachedData = await this.fetchDataFromCache();
       if (cachedData !== null && cachedData !== undefined) {
-        this.log.info(`Hit cache of <${this.key}>.`);
+        this.log.info(`Cache hit.`);
         cacheHitCounter.inc();
         return cachedData;
       }
     } catch (err) {
-      this.log.warn(err, `Failed to get data from cache for <${this.key}>.`);
+      this.log.warn(err, `Cache read failed.`);
     }
 
     // No cache hit, Fallback to fetch data from DB.
@@ -103,12 +103,12 @@ export default class Cache<T> {
 
   private async fetchDataFromDB(fallback: () => Promise<CachedData<T>>):Promise<CachedResult<T>> {
     // Execute query.
-    this.log.info(`⚡️ Executing query <${this.key}>.`);
+    this.log.info(`⚡️ Executing query.`);
     const start = DateTime.now();
     const result = await fallback();
     const end = DateTime.now();
     const duration = end.diff(start, 'seconds').seconds;
-    this.log.info(`✅️ Finished executing query <${this.key}> in ${duration} seconds.`);
+    this.log.info(`✅️ Finished executing query in ${duration} seconds.`);
 
     // Update cache async.
     const ttl = this.cacheHours > 0 ? Math.round(this.cacheHours * 3600) : -1;
@@ -117,7 +117,7 @@ export default class Cache<T> {
       expiresAt: ttl > 0 ? DateTime.now().plus({seconds: ttl}) : null,
     }
     if (this.cacheHours !== 0) this.saveDataToCache(cachedResult, ttl).catch(err => {
-      this.log.error(err, `Failed to save data to cache for <${this.key}>.`);
+      this.log.error(err, `Cache write failed.`);
     });
 
     return {

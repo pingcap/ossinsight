@@ -1,6 +1,8 @@
 import type {LoggerOptions} from 'pino';
+import {serviceLogPrivacy} from './utils/log-privacy';
 
 const opts: LoggerOptions = {
+  ...serviceLogPrivacy,
   base: {
     service: 'api-server'
   },
