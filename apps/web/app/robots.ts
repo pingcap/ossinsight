@@ -1,8 +1,15 @@
 import type { MetadataRoute } from 'next';
+import { isArchiveMode } from '@/lib/site-mode';
 
 const SITE_URL = process.env.SITE_URL || 'https://ossinsight.io';
 
 export default function robots(): MetadataRoute.Robots {
+  if (isArchiveMode()) {
+    return {
+      rules: [{ userAgent: '*', allow: '/', disallow: ['/api/', '/collections/api/', '/gh/', '/q/', '/_next/'] }],
+      sitemap: [`${SITE_URL}/sitemap.xml`],
+    };
+  }
   return {
     rules: [
       {

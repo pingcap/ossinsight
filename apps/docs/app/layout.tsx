@@ -3,7 +3,7 @@ import { RootProvider } from 'fumadocs-ui/provider/next';
 import { Geist } from 'next/font/google';
 import {headers} from 'next/headers';
 import { SharedSiteHeader } from '@/components/shared-site-header';
-import { SunsetBanner } from '@repo/site-shell/src/sunset-banner';
+import { isPastSunset, SunsetBanner } from '@repo/site-shell/src/sunset-banner';
 import { QueryProvider } from '@/components/query-provider';
 import './globals.css';
 
@@ -64,7 +64,9 @@ export default async function RootLayout({
               enabled: true,
             }}
           >
-            <SunsetBanner app="docs" />
+            {/* Docs pages render per request, so the banner turns to past tense on the sunset day
+                without a redeploy. OSSINSIGHT_SITE_MODE=archive forces it, e.g. on a preview. */}
+            <SunsetBanner app="docs" archived={isPastSunset() || process.env.OSSINSIGHT_SITE_MODE === 'archive'} />
             <SharedSiteHeader />
             {children}
           </RootProvider>

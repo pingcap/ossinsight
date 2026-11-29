@@ -18,31 +18,27 @@ export function createOctokitClient(parentLogger: pino.Logger, token: string | u
     const octokit = new Octokit({
         auth: token,
         log: {
-            debug: log.debug.bind(log),
-            info: log.info.bind(log),
-            warn: log.warn.bind(log),
-            error: log.error.bind(log),
+            debug: () => log.debug('GitHub client debug event.'),
+            info: () => log.info('GitHub client event.'),
+            warn: () => log.warn('GitHub client warning.'),
+            error: () => log.error('GitHub client error.'),
         },
         throttle: {
             onRateLimit: (retryAfter: number, options: any, octokit: Octokit) => {
-                octokit.log.warn(
-                    `Request quota exhausted for request ${options.method} ${options.url}`
-                );
+                log.warn('GitHub request quota exhausted.');
 
                 if (options.request.retryCount <= 1) {
                     // only retries once
-                    octokit.log.info(`Retrying after ${retryAfter} seconds!`);
+                    log.info({retryAfter}, 'Retrying GitHub request.');
                     return true;
                 }
             },
             onSecondaryRateLimit: (retryAfter: number, options: any, octokit: Octokit) => {
-                octokit.log.warn(
-                    `SecondaryRateLimit detected for request ${options.method} ${options.url}`
-                );
+                log.warn('GitHub secondary rate limit reached.');
 
                 if (options.request.retryCount <= 1) {
                     // only retries once
-                    octokit.log.info(`Retrying after ${retryAfter} seconds!`);
+                    log.info({retryAfter}, 'Retrying GitHub request.');
                     return true;
                 }
             },

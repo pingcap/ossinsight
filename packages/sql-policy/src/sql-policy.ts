@@ -1,7 +1,8 @@
+import {AccountRowFilter, FilterAccount, PUBLIC_USER_VIEW} from './account-row-filter';
 import { Parser } from 'node-sql-parser/build/mysql';
 export class SQLPolicyError extends Error {}
 
-export const PUBLIC_USER_VIEW = 'explorer_public_github_users';
+export {PUBLIC_USER_VIEW};
 
 // Public analytics only. Explorer intentionally supports cross-repository reads.
 export const PUBLIC_ANALYTICS_TABLES = new Set([
@@ -34,11 +35,27 @@ export function positiveId(value: unknown): number {
   return Number(value);
 }
 
-/** Parse, authorize, and serialize. Never execute the original input on failure. */
-export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
-  if (typeof sql !== 'string' || !sql.trim() || sql.length > 32000) {
+function checkedStatement(sql: string): string {
+  if (typeof sql !== 'string' || sql.length > 32000 || !sql.trim()) {
     reject('A non-empty SQL statement of at most 32000 characters is required');
   }
+  return sql;
+}
+
+/** Parse, authorize, and serialize. Never execute the original input on failure. */
+export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
+  return authorizeSQL(checkedStatement(sql), policy);
+}
+
+/** Prepare the authenticated playground statement at its final execution boundary. */
+export function preparePlaygroundSQL(sql: string, accounts: ReadonlyArray<FilterAccount>) {
+  if (!accounts.length) return {sql: enforceSQLPolicy(sql), values: [] as string[]};
+  const statement = checkedStatement(sql);
+  const filter = new AccountRowFilter(accounts, statement);
+  return filter.prepare(authorizeSQL(statement, {}, filter));
+}
+
+function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter): string {
   const parser = new Parser();
   let ast: any;
   try {
@@ -65,6 +82,9 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
     if (Array.isArray(node)) {
       node.forEach(item => visit(item, ctes));
       return;
+    }
+    if (filter && node.type === 'origin' && node.value === '?') {
+      reject('The playground accepts fully specified queries without bind parameters');
     }
     if (node.type === 'param') {
       const name = node.value;
@@ -99,7 +119,7 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
       ctes = new Set(ctes);
       for (const cte of node.with ?? []) {
         const name = cte.name?.value?.toLowerCase();
-        if (!name || cte.recursive || PUBLIC_ANALYTICS_TABLES.has(name) || ctes.has(name)) {
+        if (!name || cte.recursive || PUBLIC_ANALYTICS_TABLES.has(name) || filter?.isReserved(name) || ctes.has(name)) {
           reject('Invalid or shadowed common table expression');
         }
         // A CTE can reference earlier CTEs, not itself or a later CTE. Treating
@@ -113,10 +133,11 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
           if (!PUBLIC_ANALYTICS_TABLES.has(name) && !ctes.has(name)) {
             reject('Only public analytics tables are allowed');
           }
-          if (name === 'github_users') {
-            // Preserve aliases and qualified column references in existing queries.
+          if (PUBLIC_ANALYTICS_TABLES.has(name) && (filter || name === 'github_users')) {
+            // Authorize the physical projection before applying row filtering.
+            const source = name === 'github_users' ? PUBLIC_USER_VIEW : name;
             from.as = from.as || from.table;
-            from.table = PUBLIC_USER_VIEW;
+            from.table = filter ? filter.source(source) : source;
           }
         } else if (!from.expr?.ast) {
           reject('Unsupported SQL data source');

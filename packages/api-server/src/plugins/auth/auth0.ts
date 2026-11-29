@@ -9,8 +9,8 @@ export interface Auth0UserInfo {
     name: string;
     picture: string;
     updated_at: string;
-    email: string;
-    email_verified: boolean;
+    email?: string;
+    email_verified?: boolean;
 }
 
 export const AUTH0_NAMESPACE = `https://ossinsight.io`;

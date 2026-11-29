@@ -56,11 +56,24 @@ interface RepoChartProps {
   onSQLReady?: (sql: string, queryName?: string) => void;
 }
 
-export default function RepoChart({
+export default function RepoChart(props: RepoChartProps) {
+  const quality = getWidgetDataQuality(props.name);
+  if (quality === 'blocked') {
+    const level = props.titleLevel ?? 'h4';
+    return <div>
+      {props.title && React.createElement(level, { className: TITLE_STYLES[level] }, props.title)}
+      <DataQualityNotice />
+    </div>;
+  }
+  return <AvailableRepoChart {...props} tainted={quality === 'tainted'} />;
+}
+
+function AvailableRepoChart({
+  tainted,
   name, repoId, repoName, vsRepoId, vsRepoName,
   visualizer, params = {}, className, aspectRatio, style,
   title, titleLevel = 'h4', showSQL = false, onSQLReady,
-}: RepoChartProps) {
+}: RepoChartProps & { tainted: boolean }) {
   const { containerRef, size } = useChartContainer();
   const [vizModule, setVizModule] = useState<VisualizerModule | null>(null);
 
@@ -141,7 +154,7 @@ export default function RepoChart({
       ) : showSQL ? (
         <div className="flex justify-end mb-1">{sqlButton}</div>
       ) : null}
-      {getWidgetDataQuality(name) === 'tainted' && (
+      {tainted && (
         <DataQualityNotice variant="inline" className="mb-3" />
       )}
       <div ref={containerRef} className={`relative w-full overflow-hidden ${className ?? ''}`} style={containerStyle}>
