@@ -1,11 +1,9 @@
-import { put } from '@vercel/blob';
-import { waitUntil } from '@vercel/functions';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { composeWithBar, renderBar } from '../lib/compose';
 import { noticeText, parseWidgetRequest, retiredSnapshotText, retiredWithoutSnapshotText, type WidgetRequest } from '../lib/widget-request';
 
 /**
- * `notice`: the widget service is still running. Fetch the live image, keep a copy, and attach a shutdown notice.
+ * `notice`: the widget service is still running. Fetch the live image and attach a shutdown notice.
  * `retired`: the widget service is gone. Serve the stored copy with a retired notice, or the notice alone.
  */
 const MODE = process.env.WIDGET_MODE === 'retired' ? 'retired' : 'notice';
@@ -47,21 +45,6 @@ async function readSnapshot(widget: WidgetRequest): Promise<{ png: Buffer; date:
     console.error('snapshot read failed', widget.snapshotPath, error);
     return null;
   }
-}
-
-function storeSnapshot(widget: WidgetRequest, png: Buffer) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    return;
-  }
-  waitUntil(
-    put(widget.snapshotPath, png, {
-      access: 'public',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'image/png',
-      cacheControlMaxAge: 300,
-    }).catch((error) => console.error('snapshot write failed', widget.snapshotPath, error)),
-  );
 }
 
 function sendPng(res: FunctionResponse, png: Buffer, cacheControl: string, source: string) {
@@ -124,9 +107,6 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
 
   if (upstream?.ok && upstream.headers.get('content-type')?.includes('image/png')) {
     const original = Buffer.from(await upstream.arrayBuffer());
-    if (widget) {
-      storeSnapshot(widget, original);
-    }
     try {
       const png = await composeWithBar(original, scheme, noticeText());
       sendPng(res, png, 'public, max-age=3600, s-maxage=3600', 'live');
