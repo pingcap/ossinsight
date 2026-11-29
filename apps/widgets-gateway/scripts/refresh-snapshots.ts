@@ -2,6 +2,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { put } from '@vercel/blob';
 import { loadImage } from '@napi-rs/canvas';
+import { readPng } from '../lib/read-png';
 import { isSuppressedRequest, parseSuppressedAccounts } from '../lib/suppression';
 import { parseWidgetRequest, type WidgetRequest } from '../lib/widget-request';
 
@@ -9,9 +10,7 @@ const GATEWAY = 'https://next.ossinsight.io';
 const DEFAULT_RENDERER = 'https://ossinsight-next-pingcap.vercel.app';
 const MAX_ITEMS = 500;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
 const MAX_BATCH_BYTES = 64 * 1024 * 1024;
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 export function snapshotInventory(entries: unknown, suppressed = process.env.SUPPRESSED_GITHUB_ACCOUNTS): WidgetRequest[] {
   if (!Array.isArray(entries) || entries.length > MAX_ITEMS) {
@@ -32,38 +31,6 @@ export function snapshotInventory(entries: unknown, suppressed = process.env.SUP
   return [...widgets.values()];
 }
 
-async function readPng(response: Response, remaining: number): Promise<Buffer> {
-  const limit = Math.min(MAX_IMAGE_BYTES, remaining);
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Renderer returned an empty response');
-  let length = 0;
-  const chunks: Buffer[] = [];
-  try {
-    if (!response.ok || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'image/png') {
-      throw new Error('Renderer did not return a PNG');
-    }
-    if (Number(response.headers.get('content-length')) > limit) throw new Error('Snapshot byte limit exceeded');
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > limit) throw new Error('Snapshot byte limit exceeded');
-      chunks.push(Buffer.from(value));
-    }
-  } finally {
-    await reader.cancel();
-    reader.releaseLock();
-  }
-  const png = Buffer.concat(chunks, length);
-  if (png.length < 33 || !png.subarray(0, 8).equals(PNG_SIGNATURE) || png.toString('ascii', 12, 16) !== 'IHDR') {
-    throw new Error('Renderer returned an invalid PNG');
-  }
-  const pixels = png.readUInt32BE(16) * png.readUInt32BE(20);
-  if (pixels === 0 || pixels > MAX_IMAGE_PIXELS) throw new Error('Image dimensions exceed the snapshot limit');
-  await loadImage(png); // Preserve the existing snapshot if the replacement cannot be decoded.
-  return png;
-}
-
 export async function refreshSnapshots(
   widgets: WidgetRequest[], renderer: string, write: (path: string, png: Buffer) => Promise<unknown>,
 ) {
@@ -77,7 +44,8 @@ export async function refreshSnapshots(
     const address = new URL(`widgets/official/${widget.name}/thumbnail.png`, origin.href.replace(/\/?$/, '/'));
     address.search = widget.query;
     const response = await fetch(address, {redirect: 'error', signal: AbortSignal.timeout(50_000)});
-    const png = await readPng(response, MAX_BATCH_BYTES - bytes);
+    const png = await readPng(response, Math.min(MAX_IMAGE_BYTES, MAX_BATCH_BYTES - bytes));
+    await loadImage(png); // Preserve the existing snapshot unless the replacement decodes.
     await write(widget.snapshotPath, png);
     bytes += png.length;
   }

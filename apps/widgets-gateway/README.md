@@ -15,6 +15,14 @@ Set with the `WIDGET_MODE` environment variable.
 
 Every other path is passed to the widget service by the rewrites in `vercel.json`.
 
+The gateway supplies the same browser security headers on rewrites, images,
+errors and account-removal responses. Widget sharing uses an image or picture
+element and a link. Pages cannot be framed. A thumbnail is served only after
+the renderer or snapshot provides a decodable PNG, at most 8 MiB and 16
+megapixels, with either dimension at most 8,192 pixels. Point the gateway at the final renderer URL. When neither source
+produces a usable image, clients receive a fixed plain-text error with
+`Cache-Control: no-store`.
+
 ## Snapshots
 
 The public gateway only reads snapshots. It can read all existing objects with the original `snapshots/<widget>/<base64url of the sorted query>.png` names. The notice in retired mode displays the date the operator last refreshed that image.
