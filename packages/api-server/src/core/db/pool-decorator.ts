@@ -26,7 +26,7 @@ export function decoratePoolConnections(logger: pino.Logger, pool: Pool, { initi
         const internalConn = poolConn.connection as unknown as Connection;
 
         if (!internalConn[INITIALIZED]) {
-            logger.info({ initialSql }, "⏳ Initializing session variables for the connection.", )
+            logger.info("⏳ Initializing session variables for the connection.", )
             try {
                 for (const sql of initialSql) await poolConn.execute(sql);
             } catch (error) {

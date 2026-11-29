@@ -41,7 +41,7 @@ export default class NormalTableCacheProvider implements CacheProvider {
         return new Promise(async (resolve, reject) => {
             // Set timeout for set cache operation.
             let timeout: NodeJS.Timeout = setTimeout(() => {
-                reject(new Error(`Set cache <${key}> operation timed out, more than ${MAX_CACHE_OPERATION_TIME} s.`));
+                reject(new Error(`Cache write operation timed out, more than ${MAX_CACHE_OPERATION_TIME} s.`));
             }, MAX_CACHE_OPERATION_TIME * 1000);
 
             // Execute SQL to set cache item.
@@ -51,7 +51,7 @@ export default class NormalTableCacheProvider implements CacheProvider {
                     const waitConnEnd = DateTime.now();
                     const waitConnDuration = waitConnEnd.diff(waitConnStart).as('seconds');
                     if (waitConnDuration > MAX_WAIT_CONNECTION_TIME) {
-                        this.logger.warn('⚠️ Wait connection for set cache <%s> cost %d s, more than %d s.', key, waitConnDuration, MAX_WAIT_CONNECTION_TIME);
+                        this.logger.warn('⚠️ Wait connection for cache write cost %d s, more than %d s.', waitConnDuration, MAX_WAIT_CONNECTION_TIME);
                     }
 
                     const setStart = DateTime.now();
@@ -62,9 +62,9 @@ export default class NormalTableCacheProvider implements CacheProvider {
                     });
                     const setEnd = DateTime.now();
                     const setDuration = setEnd.diff(setStart).as('seconds');
-                    this.logger.info(`✅️ Finished cache setting for query <%s> in %d s.`, key, setDuration);
+                    this.logger.info(`✅️ Finished cache setting in %d s.`, setDuration);
                     if (setDuration > MAX_CACHE_OPERATION_TIME) {
-                        this.logger.warn(`⚠️ Cache setting for query <%s> is slow, took %d s, more than %d s.`, key, setDuration, MAX_CACHE_OPERATION_TIME);
+                        this.logger.warn(`⚠️ Cache setting is slow, took %d s, more than %d s.`, setDuration, MAX_CACHE_OPERATION_TIME);
                     }
 
                     return res;
@@ -98,14 +98,14 @@ export default class NormalTableCacheProvider implements CacheProvider {
                 values: [key],
                 timeout: MAX_CACHE_OPERATION_TIME * 1000
             }).then(null).catch((err) => {
-                this.logger.error(err, 'Failed to getting cache with key %s from shadow database.', key);
+                this.logger.error(err, 'Failed to read from the shadow cache.');
             });
         }
 
         return new Promise(async (resolve, reject) => {
             // Set timeout for get cache operation.
             let timeout: NodeJS.Timeout | null = setTimeout(() => {
-                reject(new Error(`Get cache <${key}> operation timed out, more than ${MAX_CACHE_OPERATION_TIME} s.`));
+                reject(new Error(`Cache read operation timed out, more than ${MAX_CACHE_OPERATION_TIME} s.`));
             }, MAX_CACHE_OPERATION_TIME * 1000);
 
             // Execute SQL to get cache item.
@@ -115,7 +115,7 @@ export default class NormalTableCacheProvider implements CacheProvider {
                     const waitConnEnd = DateTime.now();
                     const waitConnDuration = waitConnEnd.diff(waitConnStart).as('seconds');
                     if (waitConnDuration > MAX_WAIT_CONNECTION_TIME) {
-                        this.logger.warn('⚠️  Wait connection for getting cache <%s> cost %d s, more than %d s.', key, waitConnDuration, MAX_WAIT_CONNECTION_TIME);
+                        this.logger.warn('⚠️  Wait connection for cache read cost %d s, more than %d s.', waitConnDuration, MAX_WAIT_CONNECTION_TIME);
                     }
 
                     const getStart = DateTime.now();
@@ -126,9 +126,9 @@ export default class NormalTableCacheProvider implements CacheProvider {
                     });
                     const getEnd = DateTime.now();
                     const getDuration = getEnd.diff(getStart).as('seconds');
-                    this.logger.info(`✅️ Finished cache getting for query <%s> in %d s.`, key, getDuration);
+                    this.logger.info(`✅️ Finished cache getting in %d s.`, getDuration);
                     if (getDuration > MAX_CACHE_OPERATION_TIME) {
-                        this.logger.warn(`⚠️ Cache getting for query <%s> is slow, took %d s, more than %d s.`, key, getDuration, MAX_CACHE_OPERATION_TIME);
+                        this.logger.warn(`⚠️ Cache getting is slow, took %d s, more than %d s.`, getDuration, MAX_CACHE_OPERATION_TIME);
                     }
 
                     if (Array.isArray(rows) && typeof rows?.[0]?.cache_value === 'object') {
