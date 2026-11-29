@@ -43,4 +43,5 @@ this follow-up open until the database and relevant backups have been checked;
 do not report that the historical-data risk is fixed by this code change.
 
 See [access and historical cleanup](access-and-retention.md) for the tested
-writer privilege boundary, deployment procedure and historical-data decision.
+writer privilege boundary, deployment procedure, and bounded preview and cleanup
+command for both request-log tables.
