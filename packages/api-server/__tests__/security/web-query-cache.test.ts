@@ -110,3 +110,37 @@ test('the web query route checks visibility before publishing a data-quality sta
     expect(quality).not.toHaveBeenCalled();
   } finally { quality.mockRestore(); }
 });
+
+test.each(routes.filter(([path]) => !path.includes('/explain')))('%s removes account rows on a repository query', async (prefix, get) => {
+  const rules = require('../../../../apps/web/lib/suppressed-profiles');
+  const policy = rules.createSuppression([{login: 'removed-fixture', id: 42}]);
+  jest.spyOn(rules, 'visibleRows').mockImplementation(policy.visibleRows);
+  jest.spyOn(rules, 'hasSuppressedParameter').mockImplementation(policy.hasSuppressedParameter);
+  loadEndpoint.mockResolvedValue({config: {public: true, params: []}, sql: 'SELECT 1'});
+  executeEndpoint.mockResolvedValue({params: {}, sql: 'SELECT 1',
+    data: [{actor_login: 'removed-fixture'}, {actor_login: 'visible-fixture'}], types: {actor_login: 'VARCHAR'}});
+  const url = 'https://example.test' + prefix + '/fixture?repoId=42';
+  const result = await get(new NextRequest(url), {params: Promise.resolve({query: ['fixture']})});
+  expect(result.status).toBe(200);
+  const body = await result.text();
+  expect(body).toContain('visible-fixture');
+  expect(body).not.toContain('removed-fixture');
+  const blocked = await get(new NextRequest(url + '&owner=removed-fixture'), {params: Promise.resolve({query: ['fixture']})});
+  expect(blocked.status).toBe(404);
+  expect(executeEndpoint).toHaveBeenCalledTimes(1);
+});
+
+test.each(routes)('%s applies account defaults before querying or explaining', async (prefix, get) => {
+  const rules = require('../../../../apps/web/lib/suppressed-profiles');
+  const policy = rules.createSuppression([{login: 'removed-fixture', id: 42}]);
+  jest.spyOn(rules, 'hasSuppressedParameter').mockImplementation(policy.hasSuppressedParameter);
+  loadEndpoint.mockResolvedValue({config: {public: true, params: [{name: 'ownerId', type: 'integer', default: 42}]}, sql: 'SELECT 1'});
+  const url = 'https://example.test' + prefix + '/fixture';
+  const invoke = (suffix: string) => get(new NextRequest(url + suffix), {params: Promise.resolve({query: ['fixture']})});
+  const denied = await invoke('');
+  expect(denied.status).toBe(404);
+  expectUncacheable(denied);
+  expect(executeEndpoint).not.toHaveBeenCalled();
+  expect(executeRows).not.toHaveBeenCalled();
+  expect((await invoke('?ownerId=23')).status).toBe(200);
+});

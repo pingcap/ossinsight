@@ -182,3 +182,20 @@ test('the public query endpoint returns a safe 503 on a genuine prefetch miss', 
     await app.close();
   }
 });
+
+test.each([false, true])('the public reader filters account identities from precomputed rows (array=%s)', async array => {
+  const old = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'removed-fixture:42';
+  try {
+    const {runner, execute, storage} = fixture({onlyFromCache: true});
+    execute.mockResolvedValueOnce([[{actor_login: 'removed-fixture'}, {actor_login: 'visible'}], [{name: 'actor_login'}]] as any);
+    await runner.query(name, {}, {refreshCache: true, ignoreOnlyFromCache: true, allowPrivate: true});
+    const result = await runner.query(name, array ? {format: 'array'} : {});
+    expect(result.data).toEqual(array ? [['visible']] : [{actor_login:'visible'}]);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect([...storage.values()][0]).toContain('removed-fixture');
+  } finally {
+    if (old === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = old;
+  }
+});

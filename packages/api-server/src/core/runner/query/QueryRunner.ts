@@ -10,7 +10,7 @@ import {QueryLegacyParser} from "./QueryLegacyParser";
 import {QueryLiquidParser} from "./QueryLiquidParser";
 import { QueryLoader } from "./QueryLoader";
 import {Pool, QueryOptions} from "mysql2/promise";
-import {PersistConfig, QuerySchema, isPublicQuery, validateQueryName, validateCollectionId, prepareQueryParameters} from "@ossinsight/types";
+import {accountSuppression, parseSuppressedAccounts, PersistConfig, QuerySchema, isPublicQuery, validateQueryName, validateCollectionId, prepareQueryParameters} from "@ossinsight/types";
 import { NamedQueryOptions, TiDBQueryExecutor } from "../../executor/query-executor/TiDBQueryExecutor";
 import {presetQueryTimer, measure, presetQueryCounter} from "../../../metrics";
 import {getQueryDataQuality, STAR_DATA_INCIDENT_MARKER} from "../../../utils/data-quality";
@@ -30,6 +30,7 @@ export interface Options {
 }
 
 export class QueryRunner {
+    private readonly suppression = accountSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
     private readonly liquidQueryParser: QueryLiquidParser;
     private readonly legacyQueryParser: QueryLegacyParser;
 
@@ -84,6 +85,9 @@ export class QueryRunner {
         let normalizedParams: Record<string, any>;
         try { normalizedParams = prepareQueryParameters(queryConfig.params || [], params); }
         catch { throw new APIError(400, 'Invalid query parameters.'); }
+        if (!options.allowPrivate && this.suppression.hasSuppressedParameter(normalizedParams)) {
+          throw new APIError(404, 'Query not found.');
+        }
         const collectionParameter = queryConfig.params?.find((param: {name: string; default?: unknown}) => param.name === 'collectionId');
         if (collectionParameter && !options.allowPrivate) {
           let collectionId: number;
@@ -180,10 +184,13 @@ export class QueryRunner {
 
         // Rebuild metadata from the same declared values used by the cache key.
         // This also protects old persisted entries and coalesced in-flight hits.
-        const visibleResult = refreshProjection
+        const visibleResult: CachedData<any> = refreshProjection
           ? await refreshCollectionProjection(this.tidb, queryName, result, normalizedParams)
           : result;
-        const response = {...visibleResult, params: normalizedParams};
+        const data = type === QueryType.QUERY && !options.allowPrivate
+          ? this.suppression.visibleRows(visibleResult.data, Array.isArray(visibleResult.fields) ? visibleResult.fields.map(field => field?.name) : undefined)
+          : visibleResult.data;
+        const response = {...visibleResult, data, params: normalizedParams};
         if (dataQuality === 'tainted') {
           // Attached after cache.load so the marker is never baked into the
           // cache and disappears as soon as the incident switch is turned off.
