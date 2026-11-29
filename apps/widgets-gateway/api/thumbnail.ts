@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { responseHeaders } from '../lib/response-headers';
+import { readPng } from '../lib/read-png';
 import { composeWithBar, renderBar } from '../lib/compose';
 import { noticeText, parseWidgetRequest, retiredSnapshotText, retiredWithoutSnapshotText, type WidgetRequest } from '../lib/widget-request';
 
@@ -9,6 +11,7 @@ import { noticeText, parseWidgetRequest, retiredSnapshotText, retiredWithoutSnap
 const MODE = process.env.WIDGET_MODE === 'retired' ? 'retired' : 'notice';
 const ORIGIN = (process.env.WIDGET_ORIGIN ?? 'https://ossinsight-next-pingcap.vercel.app').replace(/\/$/, '');
 const ORIGIN_TIMEOUT_MS = 50_000;
+const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
 
 /** The response object Vercel passes to Node.js functions: Node's own, plus two helpers. */
 type FunctionResponse = ServerResponse & {
@@ -32,17 +35,14 @@ async function readSnapshot(widget: WidgetRequest): Promise<{ png: Buffer; date:
   }
   try {
     const response = await fetch(`${base}/${widget.snapshotPath}`, { signal: AbortSignal.timeout(10_000) });
-    if (!response.ok) {
-      return null;
-    }
     const modified = response.headers.get('last-modified');
     const date = modified ? new Date(modified) : null;
     return {
-      png: Buffer.from(await response.arrayBuffer()),
+      png: await readPng(response, MAX_THUMBNAIL_BYTES),
       date: date && !Number.isNaN(date.getTime()) ? date : null,
     };
-  } catch (error) {
-    console.error('snapshot read failed', widget.snapshotPath, error);
+  } catch {
+    console.error('snapshot read failed');
     return null;
   }
 }
@@ -68,6 +68,9 @@ function originalQuery(params: URLSearchParams): string {
 }
 
 export default async function handler(req: IncomingMessage, res: FunctionResponse) {
+  for (const [key, value] of Object.entries(responseHeaders)) res.setHeader(key, value);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD');
     res.status(405).send('Method Not Allowed');
@@ -77,8 +80,14 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
   const url = new URL(req.url ?? '/', 'https://next.ossinsight.io');
   const fromPath = url.pathname.match(/^\/widgets\/([^/]+)\/([^/]+)\/thumbnail\.png$/);
   const vendor = url.searchParams.get('__vendor') ?? fromPath?.[1];
-  const name = url.searchParams.get('__name') ?? fromPath?.[2];
-  const widget = parseWidgetRequest(vendor, name ? decodeURIComponent(name) : undefined, url.searchParams);
+  let name: string | undefined;
+  try {
+    name = url.searchParams.get('__name') ?? (fromPath && decodeURIComponent(fromPath[2])) ?? undefined;
+  } catch {
+    res.status(400).send('Invalid widget name');
+    return;
+  }
+  const widget = parseWidgetRequest(vendor, name, url.searchParams);
   const scheme = url.searchParams.get('color_scheme') === 'light' ? 'light' : 'dark';
 
   if (MODE === 'retired') {
@@ -88,8 +97,8 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
         const png = await composeWithBar(snapshot.png, scheme, retiredSnapshotText(snapshot.date));
         sendPng(res, png, 'public, max-age=86400, s-maxage=2592000', 'retired-snapshot');
         return;
-      } catch (error) {
-        console.error('compose failed for snapshot', widget?.snapshotPath, error);
+      } catch {
+        console.error('compose failed for snapshot');
       }
     }
     sendPng(res, renderBar(scheme, retiredWithoutSnapshotText()), 'public, max-age=86400, s-maxage=86400', 'retired-notice');
@@ -100,21 +109,13 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
   const originUrl = `${ORIGIN}/widgets/${encodeURIComponent(vendor ?? '')}/${encodeURIComponent(name ?? '')}/thumbnail.png${originalQuery(url.searchParams)}`;
   let upstream: Response | null = null;
   try {
-    upstream = await fetch(originUrl, { signal: AbortSignal.timeout(ORIGIN_TIMEOUT_MS) });
-  } catch (error) {
-    console.error('origin fetch failed', originUrl, error);
-  }
-
-  if (upstream?.ok && upstream.headers.get('content-type')?.includes('image/png')) {
-    const original = Buffer.from(await upstream.arrayBuffer());
-    try {
-      const png = await composeWithBar(original, scheme, noticeText());
-      sendPng(res, png, 'public, max-age=3600, s-maxage=3600', 'live');
-    } catch (error) {
-      console.error('compose failed for live image', originUrl, error);
-      sendPng(res, original, 'public, max-age=600, s-maxage=600', 'live-unmodified');
-    }
+    upstream = await fetch(originUrl, { redirect: 'error', signal: AbortSignal.timeout(ORIGIN_TIMEOUT_MS) });
+    const original = await readPng(upstream, MAX_THUMBNAIL_BYTES);
+    const png = await composeWithBar(original, scheme, noticeText());
+    sendPng(res, png, 'public, max-age=3600, s-maxage=3600', 'live');
     return;
+  } catch {
+    console.error('live widget image unavailable');
   }
 
   // The widget service failed. Show the last good image for this address if there is one.
@@ -124,18 +125,13 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
       const png = await composeWithBar(snapshot.png, scheme, noticeText());
       sendPng(res, png, 'public, max-age=600, s-maxage=600', 'snapshot');
       return;
-    } catch (error) {
-      console.error('compose failed for snapshot', widget?.snapshotPath, error);
+    } catch {
+      console.error('compose failed for snapshot');
     }
   }
 
-  // Nothing better to offer: pass the failure through unchanged and do not let it be cached.
-  res.status(upstream?.status ?? 502);
-  res.setHeader('Cache-Control', 'no-store');
+  // Error documents belong to the upstream origin. Keep its error status when applicable.
+  const status = upstream?.status ?? 502;
   res.setHeader('X-Widget-Gateway', 'origin-error');
-  const contentType = upstream?.headers.get('content-type');
-  if (contentType) {
-    res.setHeader('Content-Type', contentType);
-  }
-  res.send(upstream ? Buffer.from(await upstream.arrayBuffer()) : 'Widget service unavailable');
+  res.status(status >= 400 && status < 600 ? status : 502).send('Widget image unavailable');
 }
