@@ -60,7 +60,6 @@ test('custom projections, joins and aggregates use visible rows in the selected 
     const app = Fastify();
     try {
       app.decorate('authenticate', async () => {});
-      app.decorate('userService', {checkAccountStatus: async () => {}} as any);
       app.decorate('sqlRunner', runner);
       registerRequestAudit(app);
       await app.register(playground, {prefix: '/q/playground'});
