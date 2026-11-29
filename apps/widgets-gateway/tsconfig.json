@@ -18,6 +18,7 @@
   "include": [
     "api",
     "lib",
+    "scripts",
     "test",
     "middleware.ts"
   ]
