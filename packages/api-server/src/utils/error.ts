@@ -109,6 +109,12 @@ export class ExplorerCancelRecommendQuestionError extends APIError {
     }
 }
 
+export class NeedPreFetchError extends APIError {
+    constructor() {
+        super(503, 'This query has no precomputed result available.');
+    }
+}
+
 // This is an intentional public availability response, not an internal failure.
 export class QueryDataUnavailableError extends APIError {
     constructor() {

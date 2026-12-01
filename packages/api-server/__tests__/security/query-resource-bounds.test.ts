@@ -37,13 +37,15 @@ test('anonymous trending cache miss cannot execute or persist the heavy catalog 
   expect(metadata.query).not.toHaveBeenCalled();
 });
 
-test.each([false, true])('prefetched trending stays cached while collection names are refreshed (array=%s)', async array => {
+test.each([
+  {prefetchArray: false, array: false}, {prefetchArray: true, array: true}, {prefetchArray: false, array: true},
+])('prefetched trending rechecks collection names (stored array=$prefetchArray, requested array=$array)', async ({prefetchArray, array}) => {
   const rows = [{repo_id: 42, repo_name: 'example/repo', collection_names: 'old-private-name', stars: 3}];
   const cols = Object.keys(rows[0]);
   const {runner, execute, metadata, storage} = queryFixture('trending-repos', rows, cols);
   const params = array ? {format: 'array'} : {};
   metadata.execute.mockResolvedValue([[{repo_id: 42, collection_names: 'public-name'}], []] as any);
-  await runner.query('trending-repos', params, {ignoreOnlyFromCache: true, refreshCache: true});
+  await runner.query('trending-repos', prefetchArray ? {format: 'array'} : {}, {ignoreOnlyFromCache: true, refreshCache: true});
   expect(storage.size).toBe(1);
   const first = await runner.query('trending-repos', params);
   expect(first.data[0][array ? 2 : 'collection_names']).toBe('public-name');

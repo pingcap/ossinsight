@@ -1,5 +1,4 @@
 import {FastifyPluginAsyncJsonSchemaToTs} from "@fastify/type-provider-json-schema-to-ts/index";
-import { Auth0User, parseAuth0User } from "../../../plugins/auth/auth0";
 
 export interface IBody {
     enable: boolean;
@@ -39,11 +38,7 @@ const root: FastifyPluginAsyncJsonSchemaToTs = async (app, opts): Promise<void> 
         preValidation: app.authenticate,
         schema
     }, async function (req, reply) {
-        const { sub, metadata } = parseAuth0User(req.user as Auth0User);
-        const userId = await app.userService.findOrCreateUserByAccount(
-          { ...metadata, sub },
-          req.headers.authorization
-        );
+        const userId = await app.userService.getUserIdOrCreate(req);
         const enable = req.body.enable;
         await app.userService.settingEmailUpdates(userId, enable);
         const setting = await app.userService.getEmailUpdates(userId);

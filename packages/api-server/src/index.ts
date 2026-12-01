@@ -34,3 +34,4 @@ export {
   openaiAPICounter
 } from './metrics';
 export {authenticateOperatorToken, createOperatorAuthenticator, operationsCredentials} from './utils/http/operator-auth';
+export {serviceLogPrivacy} from './utils/log-privacy';

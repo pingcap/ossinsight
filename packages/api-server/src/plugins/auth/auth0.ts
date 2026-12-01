@@ -9,8 +9,8 @@ export interface Auth0UserInfo {
     name: string;
     picture: string;
     updated_at: string;
-    email: string;
-    email_verified: boolean;
+    email?: string;
+    email_verified?: boolean;
 }
 
 export const AUTH0_NAMESPACE = `https://ossinsight.io`;
@@ -95,10 +95,12 @@ export default fp(async (app) => {
         }
         // Only assign an audit actor after signature verification succeeds.
         request.securityActor = `auth0:${sub}`;
+        await app.userService.checkAccountStatus(request);
     };
 }, {
     name: '@ossinsight/auth0',
     dependencies: [
-        '@fastify/env'
+        '@fastify/env',
+        '@ossinsight/user-service'
     ],
 });

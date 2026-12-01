@@ -1,3 +1,4 @@
+import {accountStatusFixture} from '../helpers/account-status';
 import Fastify from 'fastify';
 import {registerRequestAudit} from '../../src/utils/http/request-audit';
 import {withRequestAudit} from '../../../../apps/web/lib/server/request-audit';
@@ -71,6 +72,7 @@ test('audit principals are assigned only after real JWT signature verification',
   app.decorate('config', {AUTH0_SECRET: secret, AUTH0_AUDIENCE: 'synthetic-api-audience'});
   await app.register(fp(async () => {}, {name: '@fastify/env'}));
   registerRequestAudit(app);
+  await app.register(accountStatusFixture);
   await app.register(auth0);
   const actors: Array<string | null | undefined> = [];
   app.addHook('onResponse', async request => { actors.push(request.securityActor); });
