@@ -3,6 +3,9 @@ import fp from "fastify-plugin";
 import {ResultSetHeader} from 'mysql2';
 import {withTransaction} from '../../../utils/db';
 import {APIError} from '../../../utils/error';
+import {MAX_PLAYGROUND_DAILY_QUESTIONS} from '../../../env';
+
+const TRUSTED_DAILY_QUESTION_LIMIT = 2000;
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -39,8 +42,14 @@ export class PlaygroundService {
     `, [userId, contextJSON, question, sql, success, preset]);
   }
 
+  async dailyQuestionLimit(userId: number, configuredLimit: number): Promise<number> {
+    if (configuredLimit === 0) return 0;
+    return await this.checkIfTrustedUser(userId) ? TRUSTED_DAILY_QUESTION_LIMIT : configuredLimit;
+  }
+
   async reserveQuestion(userId: number, context: Record<string, any>, question: string, limit: number): Promise<{id: number; used: number}> {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000) throw new APIError(500, 'Invalid quota configuration.');
+    if (limit === 0) throw new APIError(429, 'SQL generation is disabled.');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PLAYGROUND_DAILY_QUESTIONS) throw new APIError(500, 'Invalid quota configuration.');
     const reservation = await withTransaction(this.tidb, async conn => {
       // Lock a stable existing row even when the user has no request records.
       const [users] = await conn.query<any[]>('SELECT id FROM sys_users WHERE id = ? FOR UPDATE', [userId]);

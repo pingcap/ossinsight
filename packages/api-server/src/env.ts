@@ -2,6 +2,8 @@ import { resolve } from "path";
 
 export const DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME = 'explorer-generate-answer';
 
+export const MAX_PLAYGROUND_DAILY_QUESTIONS = 10000;
+
 export const APIServerEnvSchema = {
   type: 'object',
   required: [ 'DATABASE_URL', 'REDIS_URL', 'GITHUB_ACCESS_TOKENS' ],
@@ -40,7 +42,10 @@ export const APIServerEnvSchema = {
       type: 'string',
     },
     PLAYGROUND_DAILY_QUESTIONS_LIMIT: {
-      type: 'number',
+      description: 'Daily SQL generation allowance per account. Zero disables generation for all accounts.',
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_PLAYGROUND_DAILY_QUESTIONS,
       default: 30
     },
     PLAYGROUND_QUERY_SQL_TIMEOUT: {type: 'integer', minimum: 1, maximum: 60000, default: 30000},
