@@ -9,9 +9,9 @@ describe.each([['playground',playground],['legacy bot',legacy]])('%s generation 
       request.user = {'https://ossinsight.io/metadata': {provider, github_id:provider==='github'?'7':undefined, github_login:provider==='github'?'real-user':undefined}};
     });
     app.decorate('userService',{getUserIdOrCreate:async()=>1});
-    app.decorate('config',{});
+    app.decorate('config',{PLAYGROUND_DAILY_QUESTIONS_LIMIT:30});
     app.decorate('playgroundService',{
-      reserveQuestion:async()=>({id:1,used:1}),hasExtendedModelQuota:async()=>false,finishQuestion:async()=>{},
+      reserveQuestion:async()=>({id:1,used:1}),dailyQuestionLimit:async(_id: number, limit: number)=>limit,finishQuestion:async()=>{},
     });
     const generate = jest.fn().mockResolvedValue('SELECT 1 LIMIT 100');
     app.decorate('botService',{questionToSQL:generate});

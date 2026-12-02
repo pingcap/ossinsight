@@ -2,7 +2,6 @@ import {FastifyPluginAsyncJsonSchemaToTs} from "@fastify/type-provider-json-sche
 
 export const GENERATE_SQL_USED_HEADER = "x-playground-generate-sql-used";
 export const GENERATE_SQL_LIMIT_HEADER = "x-playground-generate-sql-limit";
-export const MAX_DAILY_GENERATE_SQL_LIMIT = 2000;
 
 const root: FastifyPluginAsyncJsonSchemaToTs = async (app): Promise<void> => {
   app.get('/', {
@@ -11,15 +10,9 @@ const root: FastifyPluginAsyncJsonSchemaToTs = async (app): Promise<void> => {
     const { playgroundService } = app;
     const userId = await app.userService.getUserIdOrCreate(req);
 
-    // Get the limit and used.
     const used = await playgroundService.countTodayQuestionRequests(userId, false);
-    let limit = app.config.PLAYGROUND_DAILY_QUESTIONS_LIMIT || MAX_DAILY_GENERATE_SQL_LIMIT;
-    if (await app.playgroundService.hasExtendedModelQuota(userId)) {
-      // Apply the explicitly granted model quota.
-      limit = MAX_DAILY_GENERATE_SQL_LIMIT;
-    }
+    const limit = await playgroundService.dailyQuestionLimit(userId, app.config.PLAYGROUND_DAILY_QUESTIONS_LIMIT);
 
-    // Set the headers.
     reply.status(200).send({
       limit,
       used,

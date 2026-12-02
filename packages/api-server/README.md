@@ -73,6 +73,8 @@ Set the same private `SUPPRESSED_GITHUB_ACCOUNTS` list on the web and API runtim
 
 The authenticated `POST /q/playground` route applies configured account removals to the five public analytics sources before aggregates, joins or aliases are evaluated. The API and its shadow database reader need SELECT on repository metadata when filtering events, topics or trending repositories. Topics without resolvable repository ownership are omitted while removals are configured. The response contains the scoped SQL submitted for execution and never includes the private bind values. Database operators should restrict access to statement diagnostics, including any logging of bound parameters.
 
+The API writes structured `playground_sql` audit events at info level. Use `requestId` to join them with the HTTP access record. Each event identifies the authenticated actor, the requested scope and the SHA-256 digest of the exact UTF-8 SQL input. Operators can match a known statement by hashing its original text. An authorized query records its allowlisted source tables before execution, followed by its outcome and elapsed time. Successful queries also record the number of rows returned. Policy rejections record the digest and scope. SQL text, literals, result rows and driver error messages stay out of these events.
+
 Collection-bearing catalog results retain their configured cache and prefetch-only
 policy. Before returning cached trending/collection results, the API refreshes
 public collection names and memberships with bounded metadata lookups; revoked

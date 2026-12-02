@@ -55,8 +55,13 @@ and the order of [privilege checks](https://docs.pingcap.com/tidb/stable/privile
 This prevents the ordinary API credential from modifying existing statistics;
 it is not an immutable audit store. The writer can still append false events
 if compromised, and a database administrator retains maintenance powers.
-`SELECT` remains for existing readers. Operational security events have their
-own access and retention requirements.
+`SELECT` remains for existing readers. The API emits one structured
+`api_request` event per response. It contains the request ID, reviewed
+resource and trusted source IP. Fastify's automatic request lifecycle logging
+is disabled. The Sentry transport receives warnings and errors and omits the
+full log record. Operators should restrict access to the API log sink and
+record its retention period and the error tracker's retention period separately
+from the statistics tables.
 
 ## Establish the historical-data decision before executing it
 
