@@ -1,5 +1,6 @@
 import {validateCollectionId} from '@ossinsight/types';
 import {APIError} from '../../../utils/error';
+import {createRepositoryVisibilityFilter, RepositoryOwner} from '../../../utils/repository-visibility';
 
 import { CachedData } from "../../../core/cache/Cache";
 import { DateTime } from "luxon";
@@ -52,35 +53,25 @@ export class BadParamsError extends Error {
 
 export class CollectionService {
 
+  private readonly visibleRepo = createRepositoryVisibilityFilter();
+
   constructor(readonly executor: TiDBQueryExecutor) {}
 
   async getOSDBRepoGroups() {
-    const [repos] = await this.executor.execute<Repo[]>('osdb-repos', 'select id, name, group_name from osdb_repos;');
-
-    if (Array.isArray(repos)) {
-      const repoGroupMap = new Map();
-      for (const repo of repos) {
-        if (repoGroupMap.has(repo.group_name)) {
-          const repoGroup = repoGroupMap.get(repo.group_name);
-          repo.id = parseInt(repo.id);
-          repoGroup.repos.push(repo);
-        } else {
-          repo.id = parseInt(repo.id);
-          repoGroupMap.set(repo.group_name, {
-            group_name: repo.group_name,
-            repos: [repo]
-          });
-        }
-      }
-
-      const repoGroups = []
-      for (const repoGroup of repoGroupMap.values()) {
-        repoGroups.push(repoGroup);
-      }
-      return repoGroups;
-    } else {
-      return [];
+    const [repos] = await this.executor.execute<(Repo & RepositoryOwner)[]>('osdb-repos', `
+      SELECT o.id, o.name, o.group_name, gr.owner_id, gr.owner_login
+      FROM osdb_repos o LEFT JOIN github_repos gr ON gr.repo_id = CAST(o.id AS UNSIGNED)
+    `);
+    if (!Array.isArray(repos)) return [];
+    const groups = new Map<string, Array<{id: number; name: string; group_name: string}>>();
+    for (const row of repos) {
+      if (!this.visibleRepo(row.name, row)) continue;
+      const repo = {id: parseInt(row.id), name: row.name, group_name: row.group_name};
+      const group = groups.get(row.group_name);
+      if (group) group.push(repo);
+      else groups.set(row.group_name, [repo]);
     }
+    return Array.from(groups, ([group_name, repos]) => ({group_name, repos}));
   }
 
   async getCollections(): Promise<CachedData<Collection[]>> {
@@ -104,15 +95,19 @@ export class CollectionService {
     collectionId = await this.assertPublicCollection(collectionId);
     const metric = 'collection:public-items';
     const sql = `
-      SELECT ci.id, ci.collection_id, ci.repo_id, ci.repo_name
+      SELECT ci.id, ci.collection_id, ci.repo_id, ci.repo_name, gr.owner_id, gr.owner_login
       FROM collection_items ci JOIN collections c ON c.id = ci.collection_id
+      LEFT JOIN github_repos gr ON gr.repo_id = ci.repo_id
       WHERE ci.collection_id = ? AND c.public = 1 AND ci.deleted_at IS NULL
     `;
     return measure(presetQueryTimer, async () => {
       const requestedAt = DateTime.now();
       tidbQueryCounter.labels({query: metric, phase: 'start'}).inc();
       try {
-        const [data, fields] = await this.executor.execute<any[]>(metric, sql, [collectionId]);
+        const [rows, columns] = await this.executor.execute<(RowDataPacket & CollectionItem & RepositoryOwner)[]>(metric, sql, [collectionId]);
+        const data = rows.filter(row => this.visibleRepo(row.repo_name, row))
+          .map(({owner_id, owner_login, ...item}) => item);
+        const fields = columns.filter(column => column.name !== 'owner_id' && column.name !== 'owner_login');
         const finishedAt = DateTime.now();
         tidbQueryCounter.labels({query: metric, phase: 'success'}).inc();
         return {params: {}, requestedAt, finishedAt, spent: finishedAt.diff(requestedAt).as('seconds'), sql, fields, data};
