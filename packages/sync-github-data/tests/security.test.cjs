@@ -189,3 +189,34 @@ test('GraphQL diagnostics preserve metrics without serializing variables or retu
   assert.equal(logOutput.includes('private-variable-value'), false);
   assert.equal(logOutput.includes('costPoints'), true);
 });
+
+test('star snapshots keep repository identity across redirects and skip reused names', async (t) => {
+  const {snapshotStars} = require('../dist/commands/repos/snapshot-stars');
+  const {RepoStarSnapshotDao} = require('../dist/dao/repo-star-snapshot-dao');
+  const github = require('../dist/libs/github/octokit');
+  const database = require('../dist/libs/db/prisma');
+  const nodes = new Map([
+    ['old/name', {databaseId: 11, nameWithOwner: 'new/name', stargazerCount: 40}],
+    ['reused/name', {databaseId: 33, nameWithOwner: 'reused/name', stargazerCount: 800}],
+    ['by/name', {databaseId: 44, nameWithOwner: 'by/name', stargazerCount: 60}],
+  ]);
+  t.mock.method(github, 'createOctokitPool', () => ({max: 1}));
+  t.mock.method(GitHubHelper.prototype, 'batchGetRepoStarCounts', async () => ({nodes, missing: []}));
+  t.mock.method(database, 'createSecurePrismaClient', () => ({
+    $queryRawUnsafe: async () => [{repoId: 11n, repoName: 'old/name'}, {repoId: 22n, repoName: 'reused/name'}],
+    $disconnect: async () => {},
+  }));
+  t.mock.method(RepoStarSnapshotDao.prototype, 'ensureTable', async () => {});
+  const written = [];
+  t.mock.method(RepoStarSnapshotDao.prototype, 'upsertSnapshots', async (rows) => written.push(...rows));
+  const config = {DATABASE_URL: 'mysql://localhost/fixture', GITHUB_ACCESS_TOKENS: []};
+  const logger = pino({enabled: false});
+  const options = {dryRun: false, batchSize: 10, snapshotDay: '2026-01-01'};
+
+  await snapshotStars(config, logger, options);
+  await snapshotStars(config, logger, {...options, repos: '22:reused/name,by/name'});
+  assert.deepEqual(written.map(row => [row.repoId, row.stargazerCount]), [[11, 40], [44, 60]]);
+
+  await assert.rejects(snapshotStars(config, logger, {...options, dryRun: true, repos: '22:reused/name'}),
+    /All 1 repos failed/);
+});

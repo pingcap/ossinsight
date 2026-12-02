@@ -29,7 +29,7 @@ async function withRunningAPI(mode: Rotation, check: (base: string, db: TiDBData
     env: {PATH: process.env.PATH, NODE_ENV: 'test', CONFIGS_PATH: resolve(__dirname, '../../../../configs'),
       DATABASE_URL: db.url(), PLAYGROUND_DATABASE_URL: db.analyticsUrl(), REDIS_URL: redis.url(),
       GITHUB_ACCESS_TOKENS: '', OPENAI_API_KEY: 'synthetic-test-key', AUTH0_SECRET: secret,
-      AUTH0_AUDIENCE: audience, AUTH0_DOMAIN: issuer,
+      AUTH0_AUDIENCE: audience, AUTH0_DOMAIN: issuer, AUTH0_SIGNING_MODE: 'hs256', AUTH0_ALLOWED_CLIENT_IDS: 'fixture-app',
       OPERATIONS_TOKEN: token, ...rotation},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -79,7 +79,7 @@ test('product routes observe suspension on the next request and keep operator an
   await withRunningAPI('current-only', async (base, db) => {
     const connection = await db.createConnection();
     const headersFor = (providerId: string) => ({
-      authorization: 'Bearer ' + signed({sub: 'github|' + providerId, aud: audience, iss: issuer,
+      authorization: 'Bearer ' + signed({sub: 'github|' + providerId, aud: audience, iss: issuer, azp: 'fixture-app',
         exp: Math.floor(Date.now() / 1000) + 300}),
       'content-type': 'application/json',
     });

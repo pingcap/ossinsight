@@ -1,5 +1,5 @@
 import AutoLoad, { AutoloadPluginOptions } from '@fastify/autoload';
-import { FastifyPluginAsync, FastifyServerOptions, RawServerDefault } from 'fastify';
+import { FastifyPluginAsync, FastifyServerOptions, LogController, RawServerDefault } from 'fastify';
 import { APIServerEnvSchema } from './env';
 import { JsonSchemaToTsProvider } from '@fastify/type-provider-json-schema-to-ts';
 import fastifyEnv from '@fastify/env';
@@ -14,8 +14,9 @@ export type AppOptions = {
 } & Partial<AutoloadPluginOptions>;
 
 // Pass --options via CLI arguments in command to enable these options.
-const options: AppOptions & Pick<FastifyServerOptions, 'trustProxy'> = {
+const options: AppOptions & Pick<FastifyServerOptions, 'trustProxy' | 'logController'> = {
   trustProxy: process.env.TRUSTED_PROXY_CIDRS?.split(',').map(value => value.trim()).filter(Boolean) || false,
+  logController: new LogController({disableRequestLogging: true}),
 }
 
 export interface AppConfig {
@@ -43,6 +44,7 @@ export interface AppConfig {
   OPENAI_API_KEY: string;
   AUTH0_DOMAIN: string;
   AUTH0_SECRET: string;
+  AUTH0_SIGNING_MODE?: 'jwks' | 'hs256';
   AUTH0_AUDIENCE?: string;
   AUTH0_ALLOWED_CLIENT_IDS?: string[];
   TIDB_CLOUD_DATA_SERVICE_APP_ID: string;

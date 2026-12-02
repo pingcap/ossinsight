@@ -73,6 +73,8 @@ Set the same private `SUPPRESSED_GITHUB_ACCOUNTS` list on the web and API runtim
 
 The authenticated `POST /q/playground` route applies configured account removals to the five public analytics sources before aggregates, joins or aliases are evaluated. The API and its shadow database reader need SELECT on repository metadata when filtering events, topics or trending repositories. Topics without resolvable repository ownership are omitted while removals are configured. The response contains the scoped SQL submitted for execution and never includes the private bind values. Database operators should restrict access to statement diagnostics, including any logging of bound parameters.
 
+The API writes structured `playground_sql` audit events at info level. Use `requestId` to join them with the HTTP access record. Each event identifies the authenticated actor, the requested scope and the SHA-256 digest of the exact UTF-8 SQL input. Operators can match a known statement by hashing its original text. An authorized query records its allowlisted source tables before execution, followed by its outcome and elapsed time. Successful queries also record the number of rows returned. Policy rejections record the digest and scope. SQL text, literals, result rows and driver error messages stay out of these events.
+
 Collection-bearing catalog results retain their configured cache and prefetch-only
 policy. Before returning cached trending/collection results, the API refreshes
 public collection names and memberships with bounded metadata lookups; revoked
@@ -219,20 +221,22 @@ share the same ioredis 5 client. Keep the queue names and existing credentials w
 rolling out dependency updates, and verify both authenticated metrics and the
 worker drain procedure below.
 
-`AUTH0_SECRET` requires a randomly generated symmetric client secret of at least 32 bytes for HS256. Public-key JWT verification uses
-`AUTH0_DOMAIN`; PEM keys and certificates cannot be configured as HMAC secrets.
-Unsupported signing algorithms and critical JWT header extensions are rejected
-before key lookup, and the signature must still verify before an actor is assigned.
+`AUTH0_SIGNING_MODE` selects one key source for access tokens. Its default,
+`jwks`, uses the issuer's public keys for RS256 and EdDSA. A deployment whose
+issuer uses HS256 must explicitly select `hs256` and supply an independently
+generated symmetric `AUTH0_SECRET` of at least 32 bytes. Configure the secret
+only for that mode. PEM keys and certificates are invalid symmetric secrets.
 
-Protected user routes also require `AUTH0_AUDIENCE`, the Identifier of the
-OSSInsight API registered in Auth0. The configured issuer and exact audience are
-verified, tokens must expire, and `AUTH0_ALLOWED_CLIENT_IDS` can restrict `azp` to
-a comma-separated list of approved clients. Do not use the Auth0 Management API
-or `/userinfo` audience for OSSInsight. The historical website requested a
-Management API audience; a client migrating from that website must request the
-dedicated OSSInsight audience instead. With no audience configured, protected
-routes reject tokens; anonymous analytics and operator authentication continue to
-work. Configure and test the client and API audience before enabling user login.
+Set `AUTH0_DOMAIN` to the HTTPS tenant issuer, `AUTH0_AUDIENCE` to the
+registered OSSInsight API identifier, and `AUTH0_ALLOWED_CLIENT_IDS` to the
+comma-separated client IDs approved for this API. A verified token must match
+the issuer and audience, have an expiry and identify an approved client in
+`azp`. Missing issuer, audience, client IDs or a required signing key makes
+protected user routes return 503. Public analytics and operator authentication
+remain available. Before rolling out, check the issuer's signing mode and
+confirm the audience and client IDs for each supported application. Clients
+must request the dedicated API audience rather than the Management or UserInfo
+audience.
 
 Explorer questions are private to their creator unless a trusted curator
 explicitly recommends them. Public reads of recommended questions use a limited

@@ -41,6 +41,9 @@ async function createApp () {
     EXPLORER_OUTPUT_ANSWER_IN_STREAM: false,
     OPENAI_API_KEY: 'fake',
     AUTH0_DOMAIN: 'auth0',
+    AUTH0_SIGNING_MODE: 'hs256',
+    AUTH0_AUDIENCE: 'https://api.example.test',
+    AUTH0_ALLOWED_CLIENT_IDS: 'fixture-app',
     AUTH0_SECRET: 'synthetic-local-hmac-secret-for-testing',
   };
 

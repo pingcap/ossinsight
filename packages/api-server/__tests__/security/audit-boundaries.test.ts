@@ -69,7 +69,8 @@ test('audit principals are assigned only after real JWT signature verification',
   const fp = require('fastify-plugin');
   const auth0 = require('../../src/plugins/auth/auth0').default;
   const app = Fastify();
-  app.decorate('config', {AUTH0_SECRET: secret, AUTH0_AUDIENCE: 'synthetic-api-audience'});
+  app.decorate('config', {AUTH0_SIGNING_MODE: 'hs256', AUTH0_SECRET: secret, AUTH0_DOMAIN: 'https://issuer.example.test/',
+    AUTH0_AUDIENCE: 'synthetic-api-audience', AUTH0_ALLOWED_CLIENT_IDS: ['fixture-app']});
   await app.register(fp(async () => {}, {name: '@fastify/env'}));
   registerRequestAudit(app);
   await app.register(accountStatusFixture);
@@ -78,7 +79,7 @@ test('audit principals are assigned only after real JWT signature verification',
   app.addHook('onResponse', async request => { actors.push(request.securityActor); });
   app.get('/privileged', {preValidation: app.authenticate}, async request => ({actor: request.securityActor}));
   const header = Buffer.from(JSON.stringify({alg: 'HS256', typ: 'JWT'})).toString('base64url');
-  const claims = Buffer.from(JSON.stringify({sub: 'github|7', aud: 'synthetic-api-audience', exp: Math.floor(Date.now() / 1000) + 60})).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({sub: 'github|7', aud: 'synthetic-api-audience', iss: 'https://issuer.example.test/', azp: 'fixture-app', exp: Math.floor(Date.now() / 1000) + 60})).toString('base64url');
   const unsigned = `${header}.${claims}`;
   const signature = createHmac('sha256', secret).update(unsigned).digest('base64url');
   try {

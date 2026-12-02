@@ -2,7 +2,7 @@ import type {LoggerOptions} from 'pino';
 
 const opts: LoggerOptions = {
   base: {
-    service: 'api-server'
+    service: 'pipeline'
   },
   transport: {
     targets: [
@@ -10,7 +10,7 @@ const opts: LoggerOptions = {
         level: process.env.LOG_LEVEL || 'info',
         target: 'pino-pretty',
         options: {
-          ignore: 'pid,hostname,service',
+          ignore: 'pid,hostname',
         }
       },
     ]
