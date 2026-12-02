@@ -39,7 +39,13 @@
       "react-dom": "19.2.4",
       "@types/react": "19.2.14",
       "@types/react-dom": "19.2.3",
-      "glob@8.1.0>minimatch": "^11.0.1",
+      "cross-spawn@>=7.0.0 <7.1.0": "7.1.0",
+      "engine.io@>=6.0.0 <6.6.12": "6.6.12",
+      "minimatch@>=11.0.0 <11.0.8": "11.0.8",
+      "tar@>=7.0.0 <8.0.2": "8.0.2",
+      "terser@>=5.0.0 <5.51.3": "5.51.3",
+      "ws@>=8.0.0 <8.23.0": "8.23.0",
+      "glob@8.1.0>minimatch": "^11.0.8",
       "katex@<0.18.2": "^0.18.2"
     },
     "onlyBuiltDependencies": [
@@ -50,6 +56,10 @@
       "prisma",
       "sharp",
       "sqlite3"
-    ]
+    ],
+    "patchedDependencies": {
+      "sqlite3@6.0.1": "packages/api-server/patches/sqlite3@6.0.1.patch",
+      "node-gyp@12.4.0": "packages/api-server/patches/node-gyp@12.4.0.patch"
+    }
   }
 }
