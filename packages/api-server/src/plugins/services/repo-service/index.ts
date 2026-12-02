@@ -1,4 +1,5 @@
 import {MySQLPromisePool} from "@fastify/mysql";
+import {createRepositoryVisibilityFilter, RepositoryOwner} from '../../../utils/repository-visibility';
 import {ResultSetHeader} from "mysql2";
 import fp from "fastify-plugin";
 import {APIError} from "../../../utils/error";
@@ -32,6 +33,8 @@ export interface RepoOnlyId extends RowDataPacket {
 }
 
 export class RepoService {
+
+    private readonly visibleRepo = createRepositoryVisibilityFilter();
 
     constructor(readonly tidb: MySQLPromisePool) {}
 
@@ -82,20 +85,18 @@ export class RepoService {
 
     // TODO: support pagination.
     async getUserSubscribedRepos(userId: number): Promise<SubscribedRepo[]> {
-        const [rows] = await this.tidb.query<SubscribedRepo[]>(`
+        const [rows] = await this.tidb.query<(SubscribedRepo & RepositoryOwner)[]>(`
             SELECT
                 user_id AS userId,
-                gr.repo_id AS repoId, gr.repo_name AS repoName,
+                gr.repo_id AS repoId, gr.repo_name AS repoName, gr.owner_id, gr.owner_login,
                 subscribed, subscribed_at AS subscribedAt
             FROM sys_subscribed_repos swr
             LEFT JOIN github_repos gr ON swr.repo_id = gr.repo_id
             WHERE user_id = ? AND subscribed = true
             ORDER BY subscribed_at DESC;
         `, [userId]);
-        return rows.map((row) => {
-            row.subscribed = Boolean(row.subscribed);
-            return row;
-        });
+        return rows.filter(row => this.visibleRepo(row.repoName, row))
+            .map(({owner_id, owner_login, ...row}) => ({...row, subscribed: Boolean(row.subscribed)}));
     }
 
 }
