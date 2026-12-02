@@ -191,12 +191,13 @@ export async function snapshotStars(config: AppConfig, logger: Logger, options: 
         }
 
         if (repo.repoId !== null && repo.repoId !== node.databaseId) {
-          logger.warn(`⭐ Repo ${repo.repoName} resolved to ${node.nameWithOwner} (id=${node.databaseId}), ` +
-            `but the collection references id=${repo.repoId}, keeping the collection repo id.`);
+          logger.warn(`⭐ Skip ${repo.repoName}: GitHub resolved ${node.nameWithOwner} (id=${node.databaseId}), ` +
+            `expected repository id=${repo.repoId}.`);
+          continue;
         }
 
         const snapshot: RepoStarSnapshot = {
-          repoId: repo.repoId ?? node.databaseId,
+          repoId: node.databaseId,
           snapshotDay,
           stargazerCount: node.stargazerCount,
           forksCount: typeof node.forkCount === 'number' ? node.forkCount : null,
