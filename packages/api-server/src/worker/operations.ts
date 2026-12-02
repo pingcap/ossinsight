@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import {auditOperatorMetrics} from '../utils/http/operator-metrics-audit';
 import {register} from 'prom-client';
 import {createOperatorAuthenticator, OperatorCredentials} from '../utils/http/operator-auth';
 
@@ -11,7 +12,8 @@ export function workerOperations(ready: () => boolean, credentials?: OperatorCre
   });
   app.get('/metrics', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    try { authenticate(request.headers.authorization); }
+    const actor = auditOperatorMetrics('sql-worker', request.raw, reply.raw);
+    try { actor.id = authenticate(request.headers.authorization); }
     catch (error: any) { return reply.code(error.statusCode || 503).send({error: 'Operator authentication required.'}); }
     return reply.type(register.contentType).send(await register.metrics());
   });
