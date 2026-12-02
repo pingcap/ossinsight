@@ -29,7 +29,15 @@ class TweetCollection
   end
 
   def tweet!
-    client.update_with_media(text, generate_img)
+    return unless publishable?
+
+    message = text
+    return unless publishable?
+
+    image = generate_img
+    return unless publishable?
+
+    client.update_with_media(message, image)
   end
 
   def list_twitter_logins(n = 10)
@@ -117,11 +125,15 @@ class TweetCollection
   end
 
   def get_contributors(n = 50)
+    members = CollectionItem.joins(:collection).where(collections: {id: collection_id, public: true})
+    # Older ETL schemas remove members outright and have no soft-delete column.
+    members = members.where(deleted_at: nil) if CollectionItem.column_names.include?('deleted_at')
+
     sql = <<~SQL
       select creator_user_login as login, count(*) as count 
       from github_events 
       where type = 'PullRequestEvent' 
-            and repo_id in (select repo_id from collection_items where collection_id = #{collection_id})  
+            and repo_id in (#{members.select(:repo_id).to_sql})
             and pr_merged = 1
             and creator_user_login not like '%bot%'
             and creator_user_login not in (select actor_login from mention_logs)
@@ -131,5 +143,13 @@ class TweetCollection
     SQL
     results = ActiveRecord::Base.connection.select_all(sql)
     results.to_a.map { |r| r['login'] }
+  end
+
+  private
+
+  def publishable?
+    Collection.uncached do
+      Collection.exists?(id: collection_id, name: collection_name, public: true)
+    end
   end
 end

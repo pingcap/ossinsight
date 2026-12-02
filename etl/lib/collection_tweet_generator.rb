@@ -14,19 +14,9 @@ class CollectionTweetGenerator
       day_of_month + 31
     end
 
-    sql = <<~SQL
-    select * from (
-      select *,row_number() over (order by id asc) as idx 
-      from collections 
-      where id not in (10037,10038, 10039, 10011) 
-    ) t where idx = #{idx};
-    SQL
-
-    results = ActiveRecord::Base.connection.select_all(sql)
-    results.to_a.each do |r| 
-      name = r['name']
-      id = r['id']
-      TweetCollection.new(name, id).tweet!
-    end
+    collection = Collection.where(public: true)
+                           .where.not(id: [10037, 10038, 10039, 10011])
+                           .order(:id).offset(idx - 1).pick(:name, :id)
+    TweetCollection.new(*collection).tweet! if collection
   end
 end
