@@ -1,0 +1,11 @@
+diff --git a/deps/extract.js b/deps/extract.js
+index 0e1fb123f4e6f28b9cd43c4a09cffd7ac571f7f0..3740b977ce86e58e8c870d64f9beb0aa0692988e 100644
+--- a/deps/extract.js
++++ b/deps/extract.js
+@@ -7,5 +7,4 @@ const dirname = path.resolve(process.argv[3]);
+-tar.extract({
+-    sync: true,
++tar.extractSync({
+     file: tarball,
+     cwd: dirname,
+ });
