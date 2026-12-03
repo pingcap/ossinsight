@@ -22,4 +22,4 @@ export {namedQueryCacheInput} from './named-query-cache';
 
 export {serviceLogPrivacy} from './log-privacy';
 
-export {repositoryOwnersSQL, visibleRecommendations, type RepositoryOwnerRow} from './repository-owners';
+export {queryRepositoriesVisible, repositoryOwnersSQL, visibleRecommendations, type RepositoryOwnerRow} from './repository-owners';

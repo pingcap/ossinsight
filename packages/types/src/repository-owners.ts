@@ -25,3 +25,25 @@ export function visibleRecommendations(
     return [{id: item.id, fullName: row.fullName}];
   });
 }
+
+/** Inspect validated catalog parameters, including defaults. Repository IDs are a distinct namespace. */
+export async function queryRepositoriesVisible(
+  params: Record<string, unknown>,
+  visible: (name: string, id: number, login: string) => boolean,
+  lookup: (sql: string, ids: number[]) => Promise<ReadonlyArray<RepositoryOwnerRow>>,
+): Promise<boolean> {
+  const ids = new Set<number>();
+  for (const [name, value] of Object.entries(params)) {
+    if (!['repoid', 'repoids'].includes(name.replace(/_/g, '').toLowerCase())) continue;
+    for (const item of Array.isArray(value) ? value : [value]) {
+      const id = Number(item);
+      if ((typeof item !== 'number' && typeof item !== 'string') || !Number.isSafeInteger(id) || id < 1) return false;
+      ids.add(id);
+    }
+  }
+  if (!ids.size) return true;
+  if (ids.size > 100) return false;
+  const owners = await lookup(repositoryOwnersSQL(ids.size), [...ids]);
+  const allowed = new Set(owners.filter(row => visible(row.fullName, row.ownerId, row.ownerLogin)).map(row => Number(row.id)));
+  return [...ids].every(id => allowed.has(id));
+}
