@@ -52,6 +52,18 @@ raise 'Live event rows lost their original fields' unless GithubEvent.where(id: 
 FixtureArchive.new(archive, event_model: LegacyGithubEvent).run!
 raise 'Archive lookup used a different target from its insert' unless LegacyGithubEvent.count == 4 && GithubEvent.count == 7
 
+%w[insert_all upsert_all].each_with_index do |mode, index|
+  id = 94 + index
+  ENV[mode] = '1'
+  begin
+    2.times { FixtureArchive.new(archive_data(fixture_event(1), fixture_event(id))).run! }
+    raise 'Explicit write mode duplicated events' unless GithubEvent.where(id: id).count == 1
+    raise 'Explicit write mode changed existing events' unless GithubEvent.where(id: 1, action: 'started').count == 1
+  ensure
+    ENV.delete(mode)
+  end
+end
+
 class ConcurrentFixtureFetch < FetchEvent
   def get_response(_page)
     JSON.generate([fixture_event(92)])

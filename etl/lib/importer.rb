@@ -186,24 +186,14 @@ class Importer
     end
   end
 
-  # Default is insert_missing: the live poller (Realtime) already holds most
-  # of every hour, and since 2026-09-01 nothing may delete or blindly re-add
-  # what it captured. insert_all / upsert_all remain for loading a range
-  # that is known to be empty.
   def import!
-    if ENV['upsert_all']
-      upsert_all
-    elsif ENV['insert_all']
-      insert_all
-    else
-      insert_missing
-    end
+    ENV['upsert_all'] ? upsert_all : insert_all
   end
 
   # Limit each transaction and release the ingestion lock between batches.
-  def insert_missing
+  def insert_missing(upsert: false)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    inserted = events.each_slice(1000).sum { |batch| @event_model.append_missing(batch) }
+    inserted = events.each_slice(1000).sum { |batch| @event_model.append_missing(batch, upsert: upsert) }
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
     skipped = events.size - inserted
     percent = events.empty? ? 0.0 : 100.0 * skipped / events.size
@@ -211,19 +201,9 @@ class Importer
                 filename, events.size, skipped, percent, inserted, elapsed)
   end
 
-  def upsert_all
-    puts "start insert #{events.count} records into DB using upsert_all ..."
-    events.each_slice(90000) do |es|
-      puts 'bulk insert 90000 records'
-      @event_model.upsert_all(es)
-    end
-  end
+  alias insert_all insert_missing
 
-  def insert_all
-    puts "start insert #{events.count} records into DB using insert_all ..."
-    events.each_slice(90000) do |es|
-      puts 'bulk insert 90000 records'
-      @event_model.insert_all(es)
-    end
+  def upsert_all
+    insert_missing(upsert: true)
   end
 end

@@ -26,8 +26,7 @@ archive fails the command so the hour can be retried. The default importer adds
 only missing (event type, ID, UTC creation time) records. It coordinates each
 batch with the live poller through a database advisory lock. Deploy the updated
 poller and importer together. The explicit `insert_all` and `upsert_all`
-environment switches are for offline loads into a known-empty range and should
-be unset in scheduled jobs.
+environment switches use the same identity check when replaying a batch.
 Only hourly archive filenames are accepted. Downloads verify the server certificate,
 reject redirects, and use bounded connection/read timeouts. A missing archive may
 be skipped; certificate, redirect and server failures stop the import instead of

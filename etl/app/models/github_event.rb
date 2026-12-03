@@ -56,7 +56,7 @@ class GithubEvent < ApplicationRecord
   self.inheritance_column = :xtype
   # This warehouse table has no unique event index. Serialize the check and
   # insert for one bounded batch across the poller and archive workers.
-  def self.append_missing(events)
+  def self.append_missing(events, upsert: false)
     return 0 if events.empty?
 
     connection_pool.with_connection do |conn|
@@ -78,7 +78,9 @@ class GithubEvent < ApplicationRecord
             end
             by_identity.values
           end
-          insert_all(missing) unless missing.empty?
+          unless missing.empty?
+            upsert ? upsert_all(missing) : insert_all(missing)
+          end
           yield if block_given?
           missing.size
         end
