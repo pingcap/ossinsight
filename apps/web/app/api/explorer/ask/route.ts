@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { normalizeExplorerChart, inferExplorerFields } from "@/lib/explorer/chart";
 import { explorerChartKinds, type ExplorerAnswer } from "@/lib/explorer/contracts";
-import { buildExplorerPlanningPrompt } from "@/lib/explorer/prompt";
+import { explorerPlanningPrompt } from "@/lib/explorer/prompt";
 import { executeGeneratedExplorerPlan, EXPLORER_RESULT_LIMIT } from "@/lib/explorer/generated-query";
 import { SQLPolicyError } from '@ossinsight/sql-policy';
 
@@ -108,7 +108,7 @@ async function generateExplorerPlan(question: string) {
     schemaDescription:
       "A safe readonly SQL plan and chart plan for OSSInsight Data Explorer.",
     schema: planSchema,
-    prompt: buildExplorerPlanningPrompt(question),
+    ...explorerPlanningPrompt(question),
     providerOptions: {
       openai: {
         reasoningEffort: "low",
@@ -181,7 +181,7 @@ function streamExplorerAnswer(question: string, startedAt: number, signal?: Abor
             schemaDescription:
               "A safe readonly SQL plan and chart plan for OSSInsight Data Explorer.",
             schema: planSchema,
-            prompt: buildExplorerPlanningPrompt(question),
+            ...explorerPlanningPrompt(question),
             providerOptions: {
               openai: {
                 reasoningEffort: "low",
