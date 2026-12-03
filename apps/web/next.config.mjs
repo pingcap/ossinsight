@@ -89,7 +89,8 @@ const nextConfig = {
     contentSecurityPolicy: "default-src 'none'; script-src 'none'; sandbox;",
     // The UI renders packaged artwork directly. The server has no remote image sources.
     unoptimized: true,
-    localPatterns: [],
+    localPatterns: ['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']
+      .map(name => ({pathname: '/img/explore/' + name + '.png', search: ''})),
     remotePatterns: [],
   },
 }

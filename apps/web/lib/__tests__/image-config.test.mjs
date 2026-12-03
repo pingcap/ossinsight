@@ -12,7 +12,8 @@ test('the web app serves its packaged artwork directly', async () => {
   assert.equal(nextConfig.images.unoptimized, true);
   const vercel = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
   assert.deepEqual(nextConfig.images.remotePatterns, []);
-  assert.deepEqual(nextConfig.images.localPatterns, []);
+  const names = ['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3'];
+  assert.deepEqual(nextConfig.images.localPatterns, names.map(name => ({pathname: '/img/explore/' + name + '.png', search: ''})));
   assert.deepEqual(vercel.images.remotePatterns, []);
   assert.deepEqual(vercel.images.qualities, [75]);
   assert.deepEqual(vercel.images.formats, ['image/webp']);
@@ -21,7 +22,7 @@ test('the web app serves its packaged artwork directly', async () => {
   const [allowed] = vercel.images.localPatterns;
   assert.equal(allowed.search, '');
   const legacyName = new RegExp(allowed.pathname);
-  for (const name of ['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']) {
+  for (const name of names) {
     const file = '/img/explore/' + name + '.png';
     assert.ok(legacyName.test(file));
     const asset = await readFile(new URL('../../public' + file, import.meta.url));
