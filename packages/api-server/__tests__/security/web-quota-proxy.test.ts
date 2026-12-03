@@ -72,6 +72,18 @@ test.each(['live', 'archive'])('/privacy forwards its generated nonce in %s mode
   expect(limit).not.toHaveBeenCalled();
 });
 
+test('archive GitHub responses stay uncached while unrelated archive notices retain their cache policy', async () => {
+  process.env.OSSINSIGHT_SITE_MODE = 'archive';
+  const github = await proxy(new NextRequest('https://ossinsight.io/gh/users/example'));
+  expect(github.status).toBe(410);
+  for (const name of ['Cache-Control', 'CDN-Cache-Control', 'Vercel-CDN-Cache-Control']) {
+    expect(github.headers.get(name)).toBe('no-store');
+  }
+  const other = await proxy(new NextRequest('https://ossinsight.io/api/queries/example'));
+  expect(other.status).toBe(410);
+  expect(other.headers.get('Cache-Control')).toBe('public, max-age=3600');
+});
+
 test('CORS preflight and static content do not execute the database quota backend', async () => {
   for (const request of [new NextRequest('https://ossinsight.io/api/mcp', {method: 'OPTIONS'}),
     new NextRequest('https://ossinsight.io/seo-widgets-homepage.jpeg')]) {
