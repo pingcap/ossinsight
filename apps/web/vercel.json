@@ -7,9 +7,10 @@
     "localPatterns": [],
     "remotePatterns": []
   },
-  "redirects": [
+  "routes": [
     {
-      "source": "/_next/image",
+      "src": "^/_next/image/?$",
+      "methods": ["GET", "HEAD"],
       "has": [
         {
           "type": "query",
@@ -17,8 +18,9 @@
           "value": "^/img/explore/(?<artwork>img[12]|ads-prompts|ads-2|footer-icon-[123])[.]png$"
         }
       ],
-      "destination": "/img/explore/:artwork.png",
-      "permanent": false
+      "status": 307,
+      "headers": {"Location": "/img/explore/$artwork.png", "Cache-Control": "no-store"},
+      "important": true
     }
   ],
   "headers": [

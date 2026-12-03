@@ -15,13 +15,14 @@ test('the web app serves its packaged artwork directly', async () => {
     assert.deepEqual(config.remotePatterns, []);
     assert.deepEqual(config.localPatterns, []);
   }
-  const redirect = vercel.redirects.find(rule => rule.source === '/_next/image');
+  const redirect = vercel.routes.find(rule => new RegExp(rule.src).test('/_next/image'));
+  assert.equal(redirect.status, 307);
   assert.equal(redirect.has[0].key, 'url');
   const legacyName = new RegExp(redirect.has[0].value);
   for (const name of ['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']) {
     const path = '/img/explore/' + name + '.png';
     assert.equal(legacyName.exec(path)?.groups?.artwork, name);
-    assert.equal(redirect.destination.replace(':artwork', name), path);
+    assert.equal(redirect.headers.Location.replace('$artwork', name), path);
   }
   assert.equal(legacyName.test('/img/unlisted.png'), false);
   const src = '/img/explore/img1.png';
