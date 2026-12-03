@@ -4,7 +4,7 @@ import { put } from '@vercel/blob';
 import { loadImage } from '@napi-rs/canvas';
 import { readPng } from '../lib/read-png';
 import { isSuppressedRequest, parseSuppressedAccounts } from '../lib/suppression';
-import { parseWidgetRequest, type WidgetRequest } from '../lib/widget-request';
+import { parseWidgetRequest, widgetThumbnailUrl, type WidgetRequest } from '../lib/widget-request';
 
 const GATEWAY = 'https://next.ossinsight.io';
 const DEFAULT_RENDERER = 'https://ossinsight-next-pingcap.vercel.app';
@@ -41,8 +41,7 @@ export async function refreshSnapshots(
   let bytes = 0;
   for (const widget of widgets) {
     if (bytes >= MAX_BATCH_BYTES) throw new Error('Snapshot batch byte limit exceeded');
-    const address = new URL(`widgets/official/${widget.name}/thumbnail.png`, origin.href.replace(/\/?$/, '/'));
-    address.search = widget.query;
+    const address = widgetThumbnailUrl(widget, origin.href);
     const response = await fetch(address, {redirect: 'error', signal: AbortSignal.timeout(50_000)});
     const png = await readPng(response, Math.min(MAX_IMAGE_BYTES, MAX_BATCH_BYTES - bytes));
     await loadImage(png); // Preserve the existing snapshot unless the replacement decodes.

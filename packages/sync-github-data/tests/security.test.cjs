@@ -202,8 +202,14 @@ test('star snapshots keep repository identity across redirects and skip reused n
   ]);
   t.mock.method(github, 'createOctokitPool', () => ({max: 1}));
   t.mock.method(GitHubHelper.prototype, 'batchGetRepoStarCounts', async () => ({nodes, missing: []}));
+  let collectionSoftDelete = false;
   t.mock.method(database, 'createSecurePrismaClient', () => ({
-    $queryRawUnsafe: async () => [{repoId: 11n, repoName: 'old/name'}, {repoId: 22n, repoName: 'reused/name'}],
+    $queryRaw: async (query, ...values) => {
+      if (query.join(' ').includes('information_schema.columns')) return collectionSoftDelete ? [{present: 1}] : [];
+      assert.equal(values[0].sql.includes('c.deleted_at IS NULL'), collectionSoftDelete);
+      assert.match(query.join(' '), /ci\.deleted_at IS NULL/);
+      return [{repoId: 11n, repoName: 'old/name'}, {repoId: 22n, repoName: 'reused/name'}];
+    },
     $disconnect: async () => {},
   }));
   t.mock.method(RepoStarSnapshotDao.prototype, 'ensureTable', async () => {});
@@ -217,6 +223,34 @@ test('star snapshots keep repository identity across redirects and skip reused n
   await snapshotStars(config, logger, {...options, repos: '22:reused/name,by/name'});
   assert.deepEqual(written.map(row => [row.repoId, row.stargazerCount]), [[11, 40], [44, 60]]);
 
+  collectionSoftDelete = true;
+  await snapshotStars(config, logger, {...options, dryRun: true});
+
   await assert.rejects(snapshotStars(config, logger, {...options, dryRun: true, repos: '22:reused/name'}),
     /All 1 repos failed/);
+});
+
+test('snapshot failure keeps only safe diagnostics in both output streams', async (t) => {
+  const {Command} = require('commander');
+  const {initSnapshotStarsCommand} = require('../dist/commands/repos/snapshot-stars');
+  const github = require('../dist/libs/github/octokit');
+  const database = require('../dist/libs/db/prisma');
+  const driverError = Object.assign(new Error('fixture database detail'), {code: 'P2010'});
+  t.mock.method(github, 'createOctokitPool', () => ({max: 1}));
+  t.mock.method(database, 'createSecurePrismaClient', () => ({
+    $queryRaw: async () => {throw driverError;},
+  }));
+
+  let logOutput = '';
+  const logger = pino({}, {write: line => {logOutput += line;}});
+  const stderr = t.mock.method(console, 'error', () => {});
+  const previous = process.exitCode;
+  t.after(() => {process.exitCode = previous;});
+  const command = new Command();
+  initSnapshotStarsCommand(command, {DATABASE_URL: 'mysql://localhost/fixture', GITHUB_ACCESS_TOKENS: []}, logger);
+  await command.parseAsync(['snapshot-stars'], {from: 'user'});
+  assert.equal(process.exitCode, 1);
+  assert.equal(JSON.parse(logOutput).code, 'P2010');
+  assert.deepEqual(stderr.mock.calls[0].arguments[1], {type: 'Error', code: 'P2010'});
+  assert.ok(!logOutput.includes(driverError.message));
 });

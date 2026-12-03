@@ -11,6 +11,7 @@ import {eraseToken} from '../../src/utils/octokit';
 import {registerRequestAudit} from '../../src/utils/http/request-audit';
 import repositoryRoute from '../../src/routes/gh/repos/_owner/_repo';
 import {errorHandler} from '../../src/utils/http/error-handler';
+import {APIError} from '../../src/utils/error';
 
 const log = pino({level: 'silent'});
 const suffix = 'fixture-secret-suffix';
@@ -28,8 +29,9 @@ function harness(nodes: any[] = [], repository: any = publicRepo) {
     graphql: jest.fn(async (_label, _gql, _variables, getter) => envelope(getter({search: {nodes}}))),
     request: jest.fn(async () => envelope(repository)),
   };
-  const service = new GithubService(log, executor as any, builder as any, path.resolve(__dirname, '../../../../configs'));
-  return {service, executor, builder, entries};
+  const admitSearch = jest.fn(async (_identity: string) => {});
+  const service = new GithubService(log, executor as any, builder as any, path.resolve(__dirname, '../../../../configs'), admitSearch);
+  return {service, executor, builder, entries, admitSearch};
 }
 
 describe.each([['repos', reposRoute], ['users', usersRoute], ['organizations', organizationsRoute]])('%s search route', (_label, route) => {
@@ -102,7 +104,7 @@ test('private and nonexistent repositories have indistinguishable HTTP responses
     (executor as any).octokitPool = {acquire: async () => client, release: jest.fn()};
     const app = Fastify();
     app.setErrorHandler(errorHandler);
-    app.decorate('githubService', new GithubService(log, executor, builder as any, path.resolve(__dirname, '../../../../configs')));
+    app.decorate('githubService', new GithubService(log, executor, builder as any, path.resolve(__dirname, '../../../../configs'), async () => {}));
     await app.register(repositoryRoute, {prefix: '/:owner/:repo'});
     try {
       const response = await app.inject('/owner/hidden/');
@@ -114,9 +116,33 @@ test('private and nonexistent repositories have indistinguishable HTTP responses
 });
 
 test('curated repository recommendations continue to work without GitHub requests', async () => {
-  const {service, executor} = harness();
+  const {service, executor, admitSearch} = harness();
   expect((await service.searchRepos(RECOMMEND_REPO_LIST_1_KEYWORD)).data.length).toBeGreaterThan(0);
   expect(executor.graphql).not.toHaveBeenCalled();
+  expect(admitSearch).not.toHaveBeenCalled();
+});
+
+test.each([reposRoute, usersRoute, organizationsRoute])('search misses use the request cache and require an upstream reservation', async route => {
+  const {service, admitSearch, builder, executor} = harness();
+  const app = Fastify();
+  app.setErrorHandler(errorHandler);
+  app.decorate('githubService', service);
+  await app.register(route);
+  try {
+    const remoteAddress = '192.0.2.10';
+    const query = (term: string) => app.inject({url: '/?keyword=' + term, remoteAddress});
+    expect((await query('example')).statusCode).toBe(200);
+    expect((await query('example')).statusCode).toBe(200);
+    expect(admitSearch.mock.calls).toEqual([[remoteAddress]]);
+    expect(builder.build).toHaveBeenCalledWith('NORMAL_TABLE', expect.any(String), expect.any(Number), false, false, 'request');
+    admitSearch.mockRejectedValueOnce(new APIError(429, 'Public query quota exceeded.', undefined, {retryAfter: 45}));
+    const denied = await query('different');
+    expect(denied.statusCode).toBe(429);
+    expect(denied.headers['retry-after']).toBe('45');
+    admitSearch.mockRejectedValueOnce(new APIError(503, 'Request quota unavailable.'));
+    expect((await query('different')).statusCode).toBe(503);
+    expect(executor.graphql).toHaveBeenCalledTimes(1);
+  } finally { await app.close(); }
 });
 
 test('REST and GraphQL executor results and client labels contain no token fragments', async () => {

@@ -397,7 +397,8 @@ export async function searchCollections(
   options: CollectionSearchOptions = {},
   signal?: AbortSignal,
 ): Promise<CollectionSearchResult> {
-  const keyword = options.keyword?.trim() ?? '';
+  const keyword = normalizeSearchKeyword(options.keyword ?? '', 'collection');
+  if (keyword === null) throw new APIError('Invalid search term.', 400);
   const page = normalizePositiveInteger(options.page, 1);
   const pageSize = clamp(normalizePositiveInteger(options.pageSize, 20), 1, 100);
   const sort = normalizeCollectionSort(options.sort);
@@ -408,10 +409,10 @@ export async function searchCollections(
     FROM collections c
     WHERE c.deleted_at IS NULL
       AND c.public = 1
-      AND (:keyword = '' OR LOWER(c.name) LIKE CONCAT('%', LOWER(:keyword), '%'))
+      AND (:term = '' OR LOWER(c.name) LIKE CONCAT('%', LOWER(:term), '%') ESCAPE '!')
   `;
   const params = {
-    keyword,
+    term: literalLikePrefix(keyword),
     limit: pageSize,
     offset,
   };

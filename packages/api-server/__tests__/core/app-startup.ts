@@ -13,7 +13,7 @@ type Rotation = 'current-only' | 'overlap' | 'expired';
 const token = 'synthetic-local-operations-token-32-characters';
 const previous = 'synthetic-previous-operations-token-32-characters';
 
-async function withRunningAPI(mode: Rotation, check: (base: string, db: TiDBDatabase) => Promise<void>) {
+async function withRunningAPI(mode: Rotation, check: (base: string, db: TiDBDatabase) => Promise<void>, suppressedAccounts = '') {
   const db = await bootstrapTestDatabase();
   const redis = await bootstrapTestRedis();
   const reservation = createServer();
@@ -30,7 +30,7 @@ async function withRunningAPI(mode: Rotation, check: (base: string, db: TiDBData
       DATABASE_URL: db.url(), PLAYGROUND_DATABASE_URL: db.analyticsUrl(), REDIS_URL: redis.url(),
       GITHUB_ACCESS_TOKENS: '', OPENAI_API_KEY: 'synthetic-test-key', AUTH0_SECRET: secret,
       AUTH0_AUDIENCE: audience, AUTH0_DOMAIN: issuer, AUTH0_SIGNING_MODE: 'hs256', AUTH0_ALLOWED_CLIENT_IDS: 'fixture-app',
-      OPERATIONS_TOKEN: token, ...rotation},
+      SUPPRESSED_GITHUB_ACCOUNTS: suppressedAccounts, OPERATIONS_TOKEN: token, ...rotation},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = once(child, 'exit');
@@ -137,4 +137,56 @@ test('product routes observe suspension on the next request and keep operator an
       await connection.end();
     }
   });
+});
+
+test('subscription changes respect the stored repository owner and preserve existing subscriptions', async () => {
+  await withRunningAPI('current-only', async (base, db) => {
+    const connection = await db.createConnection();
+    const providerId = '900000027';
+    const authorization = 'Bearer ' + signed({sub: 'github|' + providerId, aud: audience, iss: issuer, azp: 'fixture-app',
+      exp: Math.floor(Date.now() / 1000) + 300});
+    const change = (repoName: string, action: 'subscribe' | 'unsubscribe') =>
+      fetch(base + '/repos/' + repoName + '/' + action, {method: 'PUT', headers: {authorization}});
+    try {
+      const [user] = await connection.execute<ResultSetHeader>(
+        "INSERT INTO sys_users(name,email_address) VALUES('Subscriber','subscriber@example.test')");
+      await connection.execute("INSERT INTO sys_accounts(user_id,provider,provider_account_id) VALUES(?,'github',?)",
+        [user.insertId, providerId]);
+      const protectedRepos = [
+        {id: 70, name: 'Removed-Fixture/old', ownerId: 9, login: 'previous'},
+        {id: 71, name: 'renamed/project', ownerId: 42, login: 'renamed'},
+        {id: 72, name: 'legacy/project', ownerId: 10, login: 'REMOVED-FIXTURE'},
+        {id: 73, name: 'retired/project', ownerId: 11, login: 'retired', deleted: true},
+      ];
+      for (const repo of protectedRepos) {
+        const missing = new Map<string, string>();
+        for (const action of ['subscribe', 'unsubscribe'] as const) {
+          const response = await change(repo.name, action);
+          expect(response.status).toBe(404);
+          missing.set(action, await response.text());
+        }
+        await connection.execute(
+          'INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org,is_deleted) VALUES(?,?,?,?,0,?)',
+          [repo.id, repo.name, repo.ownerId, repo.login, Number(Boolean(repo.deleted))]);
+        const subscribe = await change(repo.name, 'subscribe');
+        expect(subscribe.status).toBe(404);
+        expect(await subscribe.text()).toBe(missing.get('subscribe'));
+        const rows = () => connection.execute('SELECT subscribed FROM sys_subscribed_repos WHERE user_id=? AND repo_id=?',
+          [user.insertId, repo.id]).then(([result]) => result);
+        expect(await rows()).toEqual([]);
+        await connection.execute('INSERT INTO sys_subscribed_repos(user_id,repo_id) VALUES(?,?)', [user.insertId, repo.id]);
+        const unsubscribe = await change(repo.name, 'unsubscribe');
+        expect(unsubscribe.status).toBe(404);
+        expect(await unsubscribe.text()).toBe(missing.get('unsubscribe'));
+        expect(await rows()).toEqual([{subscribed: 1}]);
+      }
+
+      await connection.execute("INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org) VALUES(42,'visible/project',12,'visible',0)");
+      expect((await change('visible/project', 'subscribe')).status).toBe(200);
+      expect((await change('visible/project', 'unsubscribe')).status).toBe(200);
+      expect((await change('visible/project', 'unsubscribe')).status).toBe(409);
+    } finally {
+      await connection.end();
+    }
+  }, 'removed-fixture:42');
 });

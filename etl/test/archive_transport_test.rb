@@ -11,6 +11,7 @@ class ArchiveTransportTest < Minitest::Test
     @logs = []
     logs = @logs
     context = Module.new
+    context.const_set(:GithubEvent, Class.new)
     context.const_set(:Rails, Struct.new(:root).new(Pathname.new('/unused-test-root')))
     import_log = Module.new
     import_log.define_singleton_method(:create!) { |**values| logs << values; Object.new }
@@ -24,7 +25,7 @@ class ArchiveTransportTest < Minitest::Test
   end
 
   def test_invalid_filenames_are_rejected_before_logging_or_network_access
-    ['../private', 'file:///etc/passwd', '2026-11-05-24.json.gz',
+    ['../private', 'file:///etc/passwd', '2026-11-05-24.json.gz', '2026-02-31-1.json.gz',
      '2026-11-05-0.json.gz?redirect=http://elsewhere.invalid', "2026-11-05-0.json.gz\n"].each do |filename|
       assert_raises(ArgumentError) { @importer_class.new(filename) }
     end
@@ -47,6 +48,17 @@ class ArchiveTransportTest < Minitest::Test
     end
     capture_io { URI.stub(:open, opener) { assert_equal contents, importer.download! } }
     assert response.closed?
+  end
+
+  def test_unavailable_archive_fails_the_import_before_any_event_write
+    importer = @importer_class.new('2026-11-05-0.json.gz')
+    log = Object.new
+    log.define_singleton_method(:update) { |**_| true }
+    importer.stub(:import_log, log) do
+      importer.stub(:download!, nil) do
+        assert_raises(IOError) { importer.run! }
+      end
+    end
   end
 
   def test_certificate_failures_are_not_swallowed_or_retried_over_http

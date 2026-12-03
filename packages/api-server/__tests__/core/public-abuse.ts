@@ -11,11 +11,52 @@ import recorder from '../../src/plugins/stats/api-request-recorder';
 import {literalLikePrefix} from '../../../../apps/web/lib/server/search-keyword';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import Redis from 'ioredis';
+import {DateTime} from 'luxon';
+import CacheBuilder from '../../src/core/cache/CacheBuilder';
+import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
+import {GithubService, UserType} from '../../src/plugins/services/github-service';
+import {consumeGithubSearchQuota} from '../../src/utils/public-quota';
 
 let pool: Pool;
 beforeAll(async () => {await bootstrapTestDatabase();pool = createPool(getTestDatabase().url());});
 afterAll(async () => {await pool?.end();await releaseTestDatabase();});
 const log = pino({enabled: false});
+
+test('GitHub search shares a miss budget across API replicas and leaves shared cache rows intact', async () => {
+  const prefix = randomUUID();
+  const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix});
+  const executor = {graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()}))};
+  const makeService = () => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3));
+  const first = makeService(), second = makeService();
+  const sharedKey = prefix + ':gh:public:v2:gh:search_repos:existing';
+  const sharedWrite = jest.spyOn(NormalTableCacheProvider.prototype, 'set');
+  try {
+    await pool.query('INSERT INTO cache(cache_key,cache_value,expires) VALUES(?,?,300)', [
+      sharedKey, JSON.stringify({finishedAt: DateTime.now().toISO(), data: []}),
+    ]);
+    await first.searchRepos('existing', 'one');
+    expect(executor.graphql).not.toHaveBeenCalled();
+    await first.searchRepos('sample', 'one');
+    await first.searchRepos('sample', 'one');
+    await second.searchUsers('person', UserType.USER, 'one');
+    await expect(first.searchUsers('group', UserType.ORG, 'one')).rejects.toMatchObject({statusCode: 429});
+    const reservations = await Promise.allSettled([
+      first.searchRepos('first', 'two'), second.searchRepos('second', 'three'),
+    ]);
+    expect(reservations.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(reservations.find(result => result.status === 'rejected')).toMatchObject({reason: {statusCode: 429}});
+    expect(executor.graphql).toHaveBeenCalledTimes(3);
+    expect(sharedWrite).not.toHaveBeenCalled();
+    const [rows] = await pool.query('SELECT cache_key FROM cache WHERE cache_key LIKE ?', [prefix + ':%']);
+    expect(rows).toEqual([{cache_key: sharedKey}]);
+  } finally {
+    sharedWrite.mockRestore();
+    await redis.quit();
+  }
+});
 
 test('strict TiDB preserves 99 good audit rows when one oversized origin poisons their batch', async () => {
   const [mode]: any = await pool.query('SELECT @@sql_mode AS mode');

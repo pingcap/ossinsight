@@ -106,7 +106,9 @@ export const APIServerEnvSchema = {
       minimum: 1,
       maximum: 100000,
       default: 600
-    }
+    },
+    GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 5},
+    GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 20}
   },
   // We need additional undocumented env
   // - for playground:

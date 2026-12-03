@@ -1,6 +1,6 @@
 import { getTestDatabase } from './db';
 import type { APIServerEnvSchema } from '../../src/env';
-import Fastify, { FastifyInstance, LightMyRequestResponse } from 'fastify';
+import Fastify, { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import fp from 'fastify-plugin';
 import App from '../../src/app';
 import { AddressInfo } from 'net';
@@ -134,7 +134,7 @@ export function getTestApp (): StartedApp {
 export type MockRequest = {
   method: 'get' | 'post'
   headers?: OutgoingHttpHeaders
-  cookies?: object
+  cookies?: InjectOptions['cookies']
   body?: any
   query?: string | { [k: string]: string | string[] }
   resolveBody?: boolean

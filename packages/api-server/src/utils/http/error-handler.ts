@@ -13,6 +13,10 @@ export function errorHandler(this: FastifyInstance, error: FastifyError, request
   if (statusCode >= 500) {
     return reply.code(statusCode).send({message: 'Internal Server Error', requestId: request.id});
   }
+  const retryAfter = error instanceof APIError ? error.payload?.retryAfter : undefined;
+  if (statusCode === 429 && Number.isSafeInteger(retryAfter) && retryAfter > 0) {
+    reply.header('Retry-After', String(retryAfter));
+  }
   return reply.code(statusCode).send({
     message: error instanceof APIError ? error.message : 'Invalid request.',
     ...(error instanceof APIError && statusCode === 429 ? {payload: error.payload} : {}),
