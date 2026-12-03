@@ -1,8 +1,6 @@
 import { connect } from '@tidbcloud/serverless';
 import { secureDatabaseURL } from '@ossinsight/types';
 
-let cachedTiDBConnection: ReturnType<typeof connect> | undefined;
-
 export function getOssInsightDatabase() {
   return process.env.OSSINSIGHT_DATABASE || 'gharchive_dev';
 }
@@ -16,16 +14,10 @@ export function getDatabaseUrl() {
   return secureDatabaseURL(url, process.env.NODE_ENV === 'production');
 }
 
-export function getTiDBConnection() {
-  if (!cachedTiDBConnection) {
-    cachedTiDBConnection = createTiDBConnection();
-  }
-  return cachedTiDBConnection;
-}
-
-export function createTiDBConnection() {
+export function createTiDBConnection(signal?: AbortSignal) {
   return connect({
     url: getDatabaseUrl(),
     database: getOssInsightDatabase(),
+    ...(signal ? {fetch: (input, init) => fetch(input, {...init, signal})} : {}),
   });
 }

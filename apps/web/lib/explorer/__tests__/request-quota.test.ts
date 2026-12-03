@@ -3,7 +3,7 @@ import {checkExplorerQuota} from '../request-quota';
 import {explorerRateLimit} from '../../rate-limit';
 
 jest.mock('../../rate-limit', () => ({explorerRateLimit: {limit: jest.fn()}}));
-const limit = jest.mocked(explorerRateLimit.limit);
+const limit = jest.mocked(explorerRateLimit!.limit);
 const initialEnv = {...process.env};
 
 beforeEach(() => {

@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
 import {quotaAddress} from '@ossinsight/types';
+import {analyticsPage, pageAuditRecord, writePageAudit} from './lib/server/page-audit';
 import { budgetFailure, publicBudgetKind, publicClientIdentity, isPublicBudgetPath, type PublicBudgetKind } from './lib/request-policy';
 import { suppressedRequestKind } from './lib/suppressed-profiles';
 import { ARCHIVED_ENDPOINT_MESSAGE, archivedRouteKind, isArchiveMode, isArchiveOnlyPath } from './lib/site-mode';
@@ -117,8 +118,20 @@ export async function proxy(request: NextRequest) {
     return next;
   }
   // The archive queries nothing, so it needs no request quota (and no Redis).
-  if (request.method === 'OPTIONS' || development || archive || !isPublicBudgetPath(request.nextUrl.pathname)) return next;
+  if (request.method === 'OPTIONS' || archive || !isPublicBudgetPath(request.nextUrl.pathname)) return next;
   const requestId = crypto.randomUUID();
+  const admit = () => {
+    const page = (request.method === 'GET' || request.method === 'HEAD') && analyticsPage(request.nextUrl.pathname);
+    if (page) {
+      next.headers.set('X-Request-Id', requestId);
+      // Vercel supplies the delivery status and cache outcome in its platform logs.
+      if (process.env.VERCEL === '1') {
+        writePageAudit({event: 'web_page_admitted', ...pageAuditRecord(page, request.method, request.headers, requestId)});
+      }
+    }
+    return next;
+  };
+  if (development) return admit();
   try {
     const kind = publicBudgetKind(request.nextUrl.pathname);
     const identity = publicClientIdentity(request.headers);
@@ -131,10 +144,9 @@ export async function proxy(request: NextRequest) {
         headers: {...noStoreHeaders, 'Retry-After': String(failure.retryAfter)},
       });
     }
-    const response = next;
-    response.headers.set('X-RateLimit-Limit', String(result.limit));
-    response.headers.set('X-RateLimit-Remaining', String(result.remaining));
-    return response;
+    next.headers.set('X-RateLimit-Limit', String(result.limit));
+    next.headers.set('X-RateLimit-Remaining', String(result.remaining));
+    return admit();
   } catch {
     console.error(JSON.stringify({event: 'public_request_quota_unavailable', requestId}));
     return NextResponse.json({message: 'Request quota temporarily unavailable.', requestId}, {

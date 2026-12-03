@@ -1,6 +1,6 @@
 import type { ExecuteArgs, FullResult } from '@tidbcloud/serverless';
-import { BIG_NUMBER_TYPES } from './executor/utils';
-import { getTiDBConnection } from './connection';
+import { APIError, BIG_NUMBER_TYPES } from './executor/utils';
+import { createTiDBConnection } from './connection';
 
 export type QueryRows = Record<string, any>[];
 
@@ -9,12 +9,30 @@ export async function executeSQL(
   args: ExecuteArgs = null,
   signal?: AbortSignal,
 ) {
-  const tidb = getTiDBConnection();
-  const result = await tidb.execute(statement, args, {
-    fullResult: true,
-  }) as FullResult;
-  signal?.throwIfAborted();
-  return result;
+  const deadline = new AbortController();
+  const abort = () => deadline.abort(signal?.reason);
+  signal?.addEventListener('abort', abort, {once: true});
+  if (signal?.aborted) abort();
+  const timer = setTimeout(() => deadline.abort(new APIError('Database request timed out.', 504)), 35_000);
+  try {
+    deadline.signal.throwIfAborted();
+    // This driver stores the TiDB-Session from each HTTP response on the connection.
+    // Keep setup, verification and the statement on the same request-local connection.
+    const tidb = createTiDBConnection(deadline.signal);
+    await tidb.execute('SET SESSION max_execution_time = 30000');
+    const state = await tidb.execute('SELECT @@SESSION.max_execution_time AS budget', null, {fullResult: true}) as FullResult;
+    const row = state.rows?.[0];
+    if (!row || Array.isArray(row) || Number(row.budget) !== 30_000) {
+      throw new APIError('Database execution limit unavailable.', 503);
+    }
+    deadline.signal.throwIfAborted();
+    const result = await tidb.execute(statement, args, {fullResult: true}) as FullResult;
+    deadline.signal.throwIfAborted();
+    return result;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
 }
 
 export async function executeRows(

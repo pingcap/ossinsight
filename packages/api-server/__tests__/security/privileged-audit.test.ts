@@ -134,7 +134,7 @@ test('losing the reservation between insertion and preparation marks the questio
   instance.prepareQuestion = jest.fn();
   const {completion, batchJobId} = await instance.refreshRecommendQuestions(audit);
   await expect(completion).rejects.toThrow('could not be refreshed');
-  expect(instance.saveQuestionError).toHaveBeenCalledWith('new', expect.any(String), 'Refresh reservation unavailable.');
+  expect(instance.saveQuestionError).toHaveBeenCalledWith('new', expect.any(String), 'Refresh reservation unavailable.', 'new');
   expect(instance.prepareQuestion).not.toHaveBeenCalled();
   expect(instance.refreshBudget.update).toHaveBeenLastCalledWith(batchJobId, 'failed');
 });

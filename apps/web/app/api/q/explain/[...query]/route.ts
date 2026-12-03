@@ -13,7 +13,7 @@ async function handleGET(req: NextRequest, reqCtx: { params: Promise<Params> }) 
   try {
     const params = await reqCtx.params;
     const queryName = getQueryName(params.query);
-    const result = await explainQuery(queryName, req.nextUrl.searchParams);
+    const result = await explainQuery(queryName, req.nextUrl.searchParams, req.signal);
 
     return new Response(JSON.stringify(result), {
       status: 200,

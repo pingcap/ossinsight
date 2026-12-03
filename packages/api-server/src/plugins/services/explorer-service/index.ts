@@ -54,8 +54,6 @@ import {
 } from "./types";
 
 interface HourlyQuestionRow extends RowDataPacket {
-    id: string;
-    status: QuestionStatus;
     retrySeconds: number;
 }
 
@@ -104,6 +102,13 @@ export interface ExplorerOption {
     querySQLCacheTTL: number;
     querySQLTimeout: number;
     outputAnswerInStream: boolean;
+}
+
+const activeQuestionStatuses = [QuestionStatus.New, QuestionStatus.AnswerGenerating, QuestionStatus.SQLValidating,
+    QuestionStatus.Waiting, QuestionStatus.Running, QuestionStatus.Summarizing];
+
+class QuestionStateChanged extends APIError {
+    constructor() { super(409, 'The question is no longer in the expected state.'); }
 }
 
 const readableFeedbackQuestion = 'q.id = UUID_TO_BIN(?) AND (q.user_id = ? OR q.recommended = 1)';
@@ -190,7 +195,7 @@ export class ExplorerService {
             const [users] = await conn.query<any[]>('SELECT id FROM sys_users WHERE id = ? FOR UPDATE', [userId]);
             if (users.length !== 1) throw new APIError(401, 'User account unavailable.');
             // Locking the stable user row also serializes the first-ever requests.
-            if (limit === 0) {
+            if (limit === 0 || this.options.userMaxQuestionsOnGoing === 0) {
               throw new ExplorerTooManyRequestError('New Explorer questions are disabled for this account.', 60);
             }
             const previousQuestions = await this.getUserPastHourQuestionsWithLock(conn, userId, limit);
@@ -202,15 +207,19 @@ export class ExplorerService {
               throw new ExplorerTooManyRequestError(`Too many questions request in the past hour, please wait ${waitMinutesText}.`, Math.max(1, Math.ceil(waitMinutes.as("minutes"))));
             }
 
-            const onGongStatuses = [QuestionStatus.AnswerGenerating, QuestionStatus.SQLValidating, QuestionStatus.Waiting, QuestionStatus.Running];
-            const onGongQuestions = previousQuestions.filter(q => onGongStatuses.includes(q.status));
-            if (onGongQuestions.length >= 1) {
-              logger.info("There are %d previous question on going, cancel them.", onGongQuestions.length);
-              await this.cancelQuestions(conn, onGongQuestions.map(q => q.id));
+            const activeLimit = this.options.userMaxQuestionsOnGoing;
+            if (!Number.isSafeInteger(activeLimit) || activeLimit < 1 || activeLimit > MAX_EXPLORER_HOURLY_QUESTIONS) {
+              throw new APIError(500, 'Invalid Explorer concurrency configuration.');
             }
+            // A current read includes admissions committed while this request waited for the user lock.
+            const [full] = await conn.query<RowDataPacket[]>(`
+              SELECT 1 FROM explorer_questions WHERE user_id = ? AND status IN (?)
+              LIMIT 1 OFFSET ? FOR UPDATE
+            `, [userId, activeQuestionStatuses, activeLimit - 1]);
+            if (full.length) throw new ExplorerTooManyRequestError('Wait for an active Explorer question to finish.', 1);
           }
 
-          question.preceding = await this.countPrecedingQuestions(question.id);
+          question.preceding = await this.countPrecedingQuestions(question.id, conn);
           await this.createQuestion(conn, question);
         }, {
           onError: (conn, err) => {
@@ -233,10 +242,12 @@ export class ExplorerService {
         const { id: questionId } = question;
         const logger = this.logger.child({ questionId: questionId });
 
+        let phase = QuestionStatus.New;
         try {
             // Update question status.
             question.status = QuestionStatus.AnswerGenerating;
-            await this.updateQuestion(question);
+            await this.updateQuestion(question, phase);
+            phase = QuestionStatus.AnswerGenerating;
 
             // Generate the SQL by OpenAI.
             let outputInStream = outputAnswerInStream ?? this.options.outputAnswerInStream;
@@ -250,7 +261,8 @@ export class ExplorerService {
 
             // Update question status.
             question.status = QuestionStatus.SQLValidating;
-            await this.updateQuestion(question);
+            await this.updateQuestion(question, phase);
+            phase = QuestionStatus.SQLValidating;
 
             // Validate the generated SQL.
             let statementType;
@@ -277,14 +289,13 @@ export class ExplorerService {
             const cachedResult = await this.getCachedSQLResult(question.queryHash, question.querySQL, question.userId, this.options.querySQLCacheTTL);
             if (cachedResult) {
                 logger.info('Using cached query result');
-                await this.saveQuestionResult(questionId, QuestionStatus.Success, cachedResult);
                 question = {
                     ...question,
                     ...cachedResult,
                     status: QuestionStatus.Success,
                     hitCache: true,
                 }
-                await this.updateQuestion(question);
+                await this.updateQuestion(question, phase);
                 return question;
             }
 
@@ -297,32 +308,20 @@ export class ExplorerService {
             question.queueJobId = randomUUID();
             question.requestedAt = DateTime.utc();
             question.status = QuestionStatus.Waiting;
-            await this.updateQuestion(question);
+            await this.updateQuestion(question, phase);
+            phase = QuestionStatus.Waiting;
 
             // Push the question to the queue.
             await this.pushJobToQueue(logger, question);
 
             return question;
         } catch (err: any) {
-            if (err instanceof ExplorerPrepareQuestionError) {
-                await this.updateQuestion({
-                    ...question,
-                    errorType: err.feedbackType,
-                    status: QuestionStatus.Error,
-                    error: this.wrapperTheErrorMessage(err.message),
-                });
-                await this.addSystemQuestionFeedback(questionId, err.feedbackType, JSON.stringify(err.feedbackPayload));
-            } else {
-                await this.updateQuestion({
-                    ...question,
-                    errorType: err.ErrorUnknown,
-                    status: QuestionStatus.Error,
-                    error: this.wrapperTheErrorMessage(err.message),
-                });
-                await this.addSystemQuestionFeedback(questionId, QuestionFeedbackType.ErrorUnknown, JSON.stringify({
-                    message: err.message
-                }));
-            }
+            if (err instanceof QuestionStateChanged) throw err;
+            const known = err instanceof ExplorerPrepareQuestionError;
+            const type = known ? err.feedbackType : QuestionFeedbackType.ErrorUnknown;
+            await this.updateQuestion({...question, errorType: type, status: QuestionStatus.Error,
+                error: this.wrapperTheErrorMessage(err.message)}, phase);
+            await this.addSystemQuestionFeedback(questionId, type, JSON.stringify(known ? err.feedbackPayload : {message: err.message}));
             throw err;
         }
     }
@@ -340,9 +339,10 @@ export class ExplorerService {
                         question[key] = value;
                         question.answer = answer;
                         try {
-                            await this.updateQuestion(question);
+                            await this.updateQuestion(question, QuestionStatus.AnswerGenerating);
                             logger.info('Updated answer field');
                         } catch (e) {
+                            if (e instanceof QuestionStateChanged) throw e;
                             logger.error('Failed to update answer field');
                         }
                     });
@@ -356,7 +356,7 @@ export class ExplorerService {
                     question.sqlCanAnswer = question.answer?.sqlCanAnswer;
                     question.querySQL = question.answer?.querySQL;
                     question.chart = question.answer?.chart;
-                    await this.updateQuestion(question);
+                    await this.updateQuestion(question, QuestionStatus.AnswerGenerating);
                     logger.info(`Updating question with all field.`)
                 }
 
@@ -368,6 +368,7 @@ export class ExplorerService {
 
                 return responseText;
             } catch (e: any) {
+                if (e instanceof QuestionStateChanged) throw e;
                 // Reset the question and answer, and try again.
                 if (i < 3) {
                     logger.warn({attempt: i + 1}, 'Retrying answer generation');
@@ -382,6 +383,7 @@ export class ExplorerService {
 
                     // Wait for a while before retrying.
                     await sleep(1000 * i);
+                    await this.updateQuestion(question, QuestionStatus.AnswerGenerating);
 
                     // Notice: Disable the output in stream mode if it failed.
                     outputInStream = false;
@@ -537,25 +539,16 @@ export class ExplorerService {
         }
     }
 
-    private async cancelQuestions(conn: Connection, questionIds: string[]) {
-        const [rs] = await conn.query<ResultSetHeader>(`
-            UPDATE explorer_questions SET status = ? WHERE id IN (${questionIds.map(() => "UUID_TO_BIN(?)").join(", ")})
-        `, [QuestionStatus.Cancel, ...questionIds]);
-        if (rs.affectedRows === 0) {
-            throw new APIError(500, 'Failed to cancel the question.');
-        }
-    }
-
     private async markQuestionRunning(questionId: string, executedAt?: DateTime) {
         const [rs] = await this.tidb.query<ResultSetHeader>(`
-            UPDATE explorer_questions SET status = ?, executed_at = ? WHERE id = UUID_TO_BIN(?)
-        `, [QuestionStatus.Running, executedAt?.toSQL() || null, questionId]);
+            UPDATE explorer_questions SET status = ?, executed_at = ? WHERE id = UUID_TO_BIN(?) AND status IN (?)
+        `, [QuestionStatus.Running, executedAt?.toSQL() || null, questionId, [QuestionStatus.Waiting, QuestionStatus.Running]]);
         if (rs.affectedRows !== 1) {
-            throw new APIError(500, 'Failed to update the question status.');
+            throw new QuestionStateChanged();
         }
     }
 
-    async updateQuestion(question: Question) {
+    private async updateQuestion(question: Question, expected: QuestionStatus) {
         const {
             id, answer = null, revisedTitle = null, notClear = null, assumption = null, combinedTitle = null, status, recommended, sqlCanAnswer = true,
             querySQL, queryHash, engines = [], plan , result = null, chart = null, recommendedQuestions = [],
@@ -578,49 +571,48 @@ export class ExplorerService {
                 SET
                     answer = ?, revised_title = ?, not_clear = ?, assumption = ?, combined_title = ?, status = ?, recommended = ?, sql_can_answer = ?, 
                     query_sql = ?, query_hash = ?, engines = ?, plan = ?, result = ?, chart = ?, recommended_questions = ?, 
-                    queue_name = ?, queue_job_id = ?, requested_at = ?, executed_at = ?, finished_at = ?, spent = ?, error_type = ?, error = ?
-                WHERE id = UUID_TO_BIN(?)
+                    queue_name = ?, queue_job_id = ?, requested_at = ?, executed_at = ?, finished_at = ?, spent = ?, error_type = ?, error = ?, hit_cache = ?
+                WHERE id = UUID_TO_BIN(?) AND status = ?
             `, [
                 answerValue, revisedTitle, notClear, assumption, combinedTitle, status, recommended, sqlCanAnswer,
                 querySQL, queryHash, enginesValue, planValue, resultValue, chartValue, recommendedQuestionsValue,
-                queueName, queueJobId, requestedAtValue, executedAtValue, finishedAtValue, spent, errorType, error, id
+                queueName, queueJobId, requestedAtValue, executedAtValue, finishedAtValue, spent, errorType, error, question.hitCache, id, expected
             ]);
 
             if (rs.affectedRows !== 1) {
-                throw new APIError(500, 'Failed to update the question.');
+                throw new QuestionStateChanged();
             }
         });
     }
 
-    private async saveQuestionResult(questionId: string, status: QuestionStatus, questionResult: QuestionQueryResult, hitCache = false) {
+    private async saveQuestionResult(questionId: string, questionResult: QuestionQueryResult) {
         const { result, executedAt, finishedAt, spent } = questionResult;
         const [rs] = await this.tidb.query<ResultSetHeader>(`
             UPDATE explorer_questions
             SET status = ?, result = ?, executed_at = ?, finished_at = ?, spent = ?, hit_cache = ?
-            WHERE id = UUID_TO_BIN(?)
+            WHERE id = UUID_TO_BIN(?) AND status = ?
         `, [
-            status,
+            QuestionStatus.Success,
             JSON.stringify(result),
             executedAt.toSQL(),
             finishedAt.toSQL(),
             spent,
-            hitCache,
-            questionId
+            false,
+            questionId, QuestionStatus.Running
         ]);
         if (rs.affectedRows !== 1) {
-            throw new APIError(500, 'Failed to save the question result.');
+            throw new QuestionStateChanged();
         }
     }
 
     private async saveQuestionError(
-      questionId: string, errorType: QuestionFeedbackType = QuestionFeedbackType.ErrorUnknown,
-      message: string = 'unknown'
+      questionId: string, errorType: QuestionFeedbackType, message: string, expected: QuestionStatus
     ) {
         const [rs] = await this.tidb.query<ResultSetHeader>(`
-            UPDATE explorer_questions SET status = ?, error_type = ?, error = ? WHERE id = UUID_TO_BIN(?)
-        `, [QuestionStatus.Error, errorType, message, questionId]);
+            UPDATE explorer_questions SET status = ?, error_type = ?, error = ? WHERE id = UUID_TO_BIN(?) AND status = ?
+        `, [QuestionStatus.Error, errorType, message, questionId, expected]);
         if (rs.affectedRows !== 1) {
-            throw new APIError(500, 'Failed to update the question error.');
+            throw new QuestionStateChanged();
         }
     }
 
@@ -711,8 +703,7 @@ export class ExplorerService {
             throw new APIError(500, 'Invalid Explorer hourly quota configuration.');
         }
         const [rows] = await conn.query<HourlyQuestionRow[]>(`
-            SELECT BIN_TO_UUID(id) AS id, status,
-                   TIMESTAMPDIFF(SECOND, NOW(), created_at + INTERVAL 1 HOUR) AS retrySeconds
+            SELECT TIMESTAMPDIFF(SECOND, NOW(), created_at + INTERVAL 1 HOUR) AS retrySeconds
             FROM explorer_questions
             WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)
             ORDER BY created_at DESC, id DESC
@@ -756,6 +747,8 @@ export class ExplorerService {
         try {
             const questionResult = await this.executeQuery(questionId, querySQL!);
 
+            await this.saveQuestionResult(questionId, questionResult);
+
             // Check chart if match the result.
             if (!this.checkChart(question.chart, questionResult.result)) {
                 await this.addSystemQuestionFeedback(questionId, QuestionFeedbackType.ErrorValidateChart, JSON.stringify(question.chart));
@@ -767,30 +760,22 @@ export class ExplorerService {
                 await this.addSystemQuestionFeedback(questionId, QuestionFeedbackType.ErrorEmptyResult, JSON.stringify(questionResult.result));
             }
 
-            await this.saveQuestionResult(questionId, QuestionStatus.Success, {
-                ...questionResult,
-            }, false);
-
             return questionResult;
         } catch (err: any) {
-            if (err instanceof ExplorerResolveQuestionError) {
-                await this.addSystemQuestionFeedback(questionId, err.feedbackType, JSON.stringify(err.feedbackPayload));
-                await this.saveQuestionError(questionId, err.feedbackType, err.message);
-            } else {
-                const userMessage = "Failed to resolve question, please try again later.";
-                await this.addSystemQuestionFeedback(questionId, QuestionFeedbackType.ErrorUnknown, JSON.stringify({
-                    message: err.message,
-                }));
-                await this.saveQuestionError(questionId, QuestionFeedbackType.ErrorUnknown, userMessage);
-            }
+            if (err instanceof QuestionStateChanged) throw err;
+            const known = err instanceof ExplorerResolveQuestionError;
+            const type = known ? err.feedbackType : QuestionFeedbackType.ErrorUnknown;
+            const message = known ? err.message : 'Failed to resolve question, please try again later.';
+            await this.saveQuestionError(questionId, type, message, QuestionStatus.Running);
+            await this.addSystemQuestionFeedback(questionId, type, JSON.stringify(known ? err.feedbackPayload : {message: err.message}));
             throw err;
         }
     }
 
     private async executeQuery(questionId: string, querySQL: string): Promise<QuestionQueryResult> {
+        const executedAt = DateTime.now();
+        await this.markQuestionRunning(questionId, executedAt);
         try {
-            const executedAt = DateTime.now();
-            await this.markQuestionRunning(questionId, executedAt);
             this.logger.info('⏳ Start query executing for question <%s>, start: %s', questionId, executedAt.toISO());
 
             const markedSQL = `/* questionId: ${questionId} */ ${querySQL}`;
@@ -1289,7 +1274,7 @@ export class ExplorerService {
                 try {
                     await this.refreshBudget.update(batchJobId, 'renew');
                 } catch (error) {
-                    await this.saveQuestionError(question.id, QuestionFeedbackType.ErrorUnknown, 'Refresh reservation unavailable.');
+                    await this.saveQuestionError(question.id, QuestionFeedbackType.ErrorUnknown, 'Refresh reservation unavailable.', QuestionStatus.New);
                     throw error;
                 }
                 await this.prepareQuestion(question);
