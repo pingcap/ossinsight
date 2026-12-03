@@ -13,7 +13,8 @@ Dir['/fixtures/migrations/*.sql'].sort.each do |file|
 end
 client.query("CREATE USER 'etluser'@'%' IDENTIFIED BY 'etltestpassword'")
 client.query("GRANT SELECT ON ossinsight_container_test.* TO 'etluser'@'%'")
-%w[event_logs github_events].each do |table|
+client.query("CREATE TABLE github_events_old LIKE github_events")
+%w[event_logs github_events github_events_old import_logs].each do |table|
   client.query("GRANT INSERT,UPDATE ON ossinsight_container_test.#{table} TO 'etluser'@'%'")
 end
 client.close

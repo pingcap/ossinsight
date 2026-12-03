@@ -2,6 +2,7 @@ require 'open-uri'
 require 'net/http'
 require 'openssl'
 require 'zlib'
+require 'time'
 
 class Importer
   attr_reader :filename, :url, :cache_dir, :batch_at, :import_log, :events, :raw_events, :dump_dir
@@ -37,10 +38,12 @@ class Importer
   ]
 
 
-  def initialize(filename, cache_dir = nil)
+  def initialize(filename, cache_dir = nil, event_model: GithubEvent)
     unless filename.is_a?(String) && /\A\d{4}-\d{2}-\d{2}-(?:[01]?\d|2[0-3])\.json\.gz\z/.match?(filename)
       raise ArgumentError, 'An hourly GH Archive filename is required'
     end
+    Date.iso8601(filename[0, 10])
+    @event_model     = event_model
     @filename        = filename
     @cache_dir       = cache_dir || ENV['CACHE_DIR'] || Rails.root.join("cache/gharchives/").to_s
     @url             = "https://data.gharchive.org/#{filename}"
@@ -54,7 +57,7 @@ class Importer
   def run!
     import_log.update(start_download_at: Time.now)
     download!
-    return if @json_stream.nil?
+    raise IOError, "Hourly GH Archive file unavailable: #{filename}" if @json_stream.nil?
     import_log.update(end_download_at: Time.now)
     parse!
     import_log.update(start_import_at: Time.now)
@@ -197,60 +200,22 @@ class Importer
     end
   end
 
-  # Ids per lookup query; ~1k keeps each IN list small enough to stay an
-  # index lookup on one partition.
-  LOOKUP_CHUNK = 1000
-  INSERT_SLICE = 10000
-
-  # Insert only the archive events github_events does not already hold, and
-  # say how many it did: that ratio is a direct measurement of the live
-  # poller's capture rate against an independent reader of the same feed.
+  # Limit each transaction and release the ingestion lock between batches.
   def insert_missing
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    existing = existing_keys(events)
-    missing = events.reject { |e| existing.include?(event_key(e)) }
-    missing.each_slice(INSERT_SLICE) { |es| GithubEvent.insert_all(es) }
+    inserted = events.each_slice(1000).sum { |batch| @event_model.append_missing(batch) }
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-    captured = events.count - missing.count
-    pct = events.count.zero? ? 0.0 : captured * 100.0 / events.count
-    puts format('archive %s: %d events, %d already captured live (%.1f%%), inserted %d in %.1fs',
-                filename, events.count, captured, pct, missing.count, elapsed)
-  end
-
-  # "id|created_at" keys of the given events that github_events already
-  # holds. The id alone is NOT enough: since 2026-08 the /events feed numbers
-  # events from a counter that collides with real 2020 ids, so a matching id
-  # may be a different, six-year-old event. github_events is LIST-partitioned
-  # by type, so one query per type prunes to a single partition.
-  def existing_keys(events)
-    conn = GithubEvent.connection
-    keys = Set.new
-    events.group_by { |e| e['type'] }.each do |type, es|
-      es.map { |e| e['id'].to_i }.uniq.each_slice(LOOKUP_CHUNK) do |ids|
-        sql = "SELECT id, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') FROM github_events " \
-              "WHERE type = #{conn.quote(type)} AND id IN (#{ids.join(',')})"
-        conn.select_rows(sql).each { |id, at| keys << "#{id.to_i}|#{at}" }
-      end
-    end
-    keys
-  end
-
-  # Same form existing_keys asks the database for. Archive timestamps are
-  # already "YYYY-MM-DDTHH:MM:SSZ"; the parse guards against a variant.
-  def event_key(event)
-    at = begin
-      Time.iso8601(event['created_at']).utc.strftime('%Y-%m-%dT%H:%M:%SZ')
-    rescue ArgumentError, TypeError
-      event['created_at']
-    end
-    "#{event['id'].to_i}|#{at}"
+    skipped = events.size - inserted
+    percent = events.empty? ? 0.0 : 100.0 * skipped / events.size
+    puts format('archive %s: %d events, %d already stored or repeated (%.1f%%), inserted %d in %.1fs',
+                filename, events.size, skipped, percent, inserted, elapsed)
   end
 
   def upsert_all
     puts "start insert #{events.count} records into DB using upsert_all ..."
     events.each_slice(90000) do |es|
       puts 'bulk insert 90000 records'
-      GithubEvent.upsert_all(es)
+      @event_model.upsert_all(es)
     end
   end
 
@@ -258,7 +223,7 @@ class Importer
     puts "start insert #{events.count} records into DB using insert_all ..."
     events.each_slice(90000) do |es|
       puts 'bulk insert 90000 records'
-      GithubEvent.insert_all(es)
+      @event_model.insert_all(es)
     end
   end
 end

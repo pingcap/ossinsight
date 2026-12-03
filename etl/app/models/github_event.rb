@@ -50,7 +50,41 @@
 #  index_github_events_on_repo_id_type_action_month_actor_login    (repo_id,type,action,event_month,actor_login)
 #  index_github_events_on_repo_name                                (repo_name)
 #
+require 'time'
+
 class GithubEvent < ApplicationRecord
   self.inheritance_column = :xtype
-  # self.table_name = 'gh'
+  # This warehouse table has no unique event index. Serialize the check and
+  # insert for one bounded batch across the poller and archive workers.
+  def self.append_missing(events)
+    return 0 if events.empty?
+
+    connection_pool.with_connection do |conn|
+      lock = conn.quote("ossinsight:archive:#{table_name}")
+      unless conn.select_value("SELECT GET_LOCK(#{lock}, 30)").to_i == 1
+        raise 'Timed out waiting for event ingestion'
+      end
+      begin
+        conn.transaction do
+          missing = events.group_by { |event| event.fetch('type') }.flat_map do |type, batch|
+            by_identity = batch.to_h do |event|
+              id = Integer(event.fetch('id').to_s, 10)
+              time = Time.iso8601(event.fetch('created_at')).to_i
+              [[id, time], event]
+            end
+            ids = by_identity.keys.map(&:first).uniq
+            where(type: type, id: ids).pluck(:id, :created_at).each do |id, time|
+              by_identity.delete([id, time.to_i])
+            end
+            by_identity.values
+          end
+          insert_all(missing) unless missing.empty?
+          yield if block_given?
+          missing.size
+        end
+      ensure
+        conn.select_value("SELECT RELEASE_LOCK(#{lock})")
+      end
+    end
+  end
 end

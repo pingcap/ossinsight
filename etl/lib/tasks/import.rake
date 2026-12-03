@@ -241,30 +241,17 @@ namespace :gh do
       "2022-01-08-16",
       "2022-01-10-13"
     ].each do |file|
-      ENV['DATE'] = file.split("-")[0,3].join("-")
-      ENV['HOUR'] = file.split("-")[-1]
-      Rake::Task['gh:hourly'].invoke
+      Importer.new("#{file}.json.gz").run!
     end
   end
 
   task :hourly => :environment do 
-    if ENV['DATE']
-      date = ENV['DATE']
-    else
-      current = (Time.now - 1.hour).utc
-      date = current.to_date
-    end
-
-    if ENV['HOUR']
-      hour = ENV['HOUR']
-      hour_str = '%02d' % hour
-    else
-      hour = current.hour
-      hour_str = '%02d' % hour
-    end
-
+    current = (Time.now - 1.hour).utc
+    date = ENV['DATE'] ? Date.iso8601(ENV['DATE']) : current.to_date
+    hour = ENV['HOUR'] ? Integer(ENV['HOUR'], 10) : current.hour
+    hour_str = format('%02d', hour)
     filename = "#{date}-#{hour}.json.gz"
-    puts "Start import #{date.to_s}-#{hour_str} ..."
+    puts "Start import #{date}-#{hour_str} ..."
     # This used to DELETE every github_events row of the hour and re-insert
     # the archive file, which was right while GH Archive was the complete
     # record and the live poller a stopgap. By 2026-09-01 the archive file
@@ -276,21 +263,13 @@ namespace :gh do
   end
 
   task :hourly_old => :environment do 
-    GithubEvent.table_name = 'github_events_old'
     current = (Time.now - 1.hour).utc
     date = current.to_date
     hour = current.hour
-    hour_str = '%02d' % hour
+    hour_str = format('%02d', hour)
     filename = "#{date}-#{hour}.json.gz"
-    puts "Start import #{date.to_s}-#{hour_str} ..."
-    start_time = "#{date.to_s} #{hour_str}:00:00"
-    end_time   = "#{date.to_s} #{hour_str}:59:59"
-    loop do
-      n = GithubEvent.where(created_at: (start_time..end_time)).limit(10000).delete_all
-      puts "deleted #{n} records"
-      break if n < 10000
-    end
-    importer = Importer.new(filename)
+    puts "Start import #{date}-#{hour_str} ..."
+    importer = Importer.new(filename, event_model: LegacyGithubEvent)
     importer.run!
     puts "Done #{date.to_s}-#{hour_str} ..."
   end
