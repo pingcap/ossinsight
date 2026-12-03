@@ -193,3 +193,50 @@ test('account removal is checked for cached owners, live profiles, search and re
     else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
   }
 });
+
+test('entity services accept bounded GitHub identifiers before opening a cache', async () => {
+  const {service, executor, entries} = harness();
+  for (const invalid of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await expect(service.getRepoByID(invalid)).rejects.toMatchObject({statusCode: 400});
+    await expect(service.getUserByID(invalid)).rejects.toMatchObject({statusCode: 400});
+    await expect(service.getOrganizationByID(invalid)).rejects.toMatchObject({statusCode: 400});
+  }
+  await expect(service.getRepoByName('bad owner', 'example')).rejects.toMatchObject({statusCode: 400});
+  await expect(service.getRepoByName('example', 'r'.repeat(101))).rejects.toMatchObject({statusCode: 400});
+  await expect(service.getUserByUsername('not a login')).rejects.toMatchObject({statusCode: 400});
+  expect(entries.size).toBe(0);
+  expect(executor.request).not.toHaveBeenCalled();
+
+  await service.getRepoByName('Example', 'Demo_project');
+  await service.getRepoByName('example', 'demo_PROJECT');
+  expect(executor.request).toHaveBeenCalledTimes(1);
+  expect([...entries.keys()][0]).toContain(':path:example/demo_project');
+  await service.getUserByUsername('example[bot]');
+  expect(executor.request).toHaveBeenCalledTimes(2);
+});
+
+test('both repository aliases and subscription routes apply the same coordinate rules', async () => {
+  const app = Fastify();
+  const access = jest.fn(async () => ({}));
+  app.decorate('githubService', {getRepoByName: access} as any);
+  app.decorate('repoService', {subscribeRepo: access, unsubscribeRepo: access} as any);
+  app.decorate('authenticate', async () => {});
+  app.decorate('userService', {getUserIdOrCreate: async () => 1} as any);
+  await app.register(repositoryRoute, {prefix: '/gh/repos/:owner/:repo'});
+  await app.register((await import('../../src/routes/gh/repo/_owner/_repo')).default, {prefix: '/gh/repo/:owner/:repo'});
+  await app.register((await import('../../src/routes/repos/_owner/_repo/subscribe')).default, {prefix: '/repos/:owner/:repo/subscribe'});
+  await app.register((await import('../../src/routes/repos/_owner/_repo/unsubscribe')).default, {prefix: '/repos/:owner/:repo/unsubscribe'});
+  try {
+    for (const prefix of ['repo','repos']) {
+      expect((await app.inject({url: '/gh/' + prefix + '/a_bad_owner/demo/'})).statusCode).toBe(400);
+      expect((await app.inject({url: '/gh/' + prefix + '/owner/demo/'})).statusCode).toBe(200);
+    }
+    for (const action of ['subscribe','unsubscribe']) {
+      expect((await app.inject({method:'PUT', url: '/repos/a_bad_owner/demo/' + action + '/'})).statusCode).toBe(400);
+      expect((await app.inject({method:'PUT', url: '/repos/owner/demo/' + action + '/'})).statusCode).toBe(200);
+    }
+    expect(access).toHaveBeenCalledTimes(4);
+  } finally {
+    await app.close();
+  }
+});

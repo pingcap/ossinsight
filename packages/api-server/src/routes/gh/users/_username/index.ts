@@ -1,8 +1,8 @@
+import { githubLoginSchema } from '@ossinsight/types';
 import { FastifyPluginAsync } from 'fastify';
 
 interface IParams {
   username: string;
-  repo: string;
 }
 
 export const schema = {
@@ -11,7 +11,7 @@ export const schema = {
     required: ['username'],
     properties: {
       username: {
-        type: 'string',
+        ...githubLoginSchema,
         description: 'The username of the user.',
       }
     }

@@ -1,6 +1,6 @@
 import {APIError} from '../../../utils/error';
 import {consumeGithubSearchQuota} from '../../../utils/public-quota';
-import {accountSuppression, parseSuppressedAccounts} from '@ossinsight/types';
+import {accountSuppression, isGitHubLogin, isGitHubOwner, isGitHubRepository, parseSuppressedAccounts} from '@ossinsight/types';
 import fp from "fastify-plugin";
 import "./index";
 import fs from "fs";
@@ -186,6 +186,7 @@ export class GithubService {
   }
 
   async getRepoByID(id: number) {
+    if (!Number.isSafeInteger(id) || id < 1) throw new APIError(400, 'Invalid GitHub ID.');
     const apiLabel = "get_repo_by_id";
     const cacheKey = `gh:${apiLabel}:${id}`;
     const cache = this.buildPublicCache(
@@ -202,9 +203,10 @@ export class GithubService {
   }
 
   async getRepoByName(owner: string, repo: string) {
+    if (!isGitHubOwner(owner) || !isGitHubRepository(repo)) throw new APIError(400, 'Invalid GitHub repository.');
     if (this.suppression.isSuppressedLogin(owner)) throw new APIError(404, GITHUB_RESOURCE_NOT_FOUND);
     const apiLabel = "get_repo_by_name";
-    const cacheKey = `gh:${apiLabel}:${owner}_${repo}`;
+    const cacheKey = `gh:${apiLabel}:path:${owner.toLowerCase()}/${repo.toLowerCase()}`;
     const cache = this.buildPublicCache(
       cacheKey, this.GET_NODE_CACHE_HOURS, data => this.visibleRepository(data)
     );
@@ -220,6 +222,7 @@ export class GithubService {
   }
 
   async getUserByID(id: number) {
+    if (!Number.isSafeInteger(id) || id < 1) throw new APIError(400, 'Invalid GitHub ID.');
     if (this.suppression.isSuppressedAccountId(id)) throw new APIError(404, GITHUB_RESOURCE_NOT_FOUND);
     const apiLabel = "get_user_by_id";
     const cacheKey = `gh:${apiLabel}:${id}`;
@@ -237,6 +240,7 @@ export class GithubService {
   }
 
   async getOrganizationByID(id: number) {
+    if (!Number.isSafeInteger(id) || id < 1) throw new APIError(400, 'Invalid GitHub ID.');
     if (this.suppression.isSuppressedAccountId(id)) throw new APIError(404, GITHUB_RESOURCE_NOT_FOUND);
     const apiLabel = "get_organization_by_id";
     const cacheKey = `gh:${apiLabel}:${id}`;
@@ -254,9 +258,10 @@ export class GithubService {
   }
 
   async getUserByUsername(username: string) {
+    if (!isGitHubLogin(username)) throw new APIError(400, 'Invalid GitHub login.');
     if (this.suppression.isSuppressedLogin(username)) throw new APIError(404, GITHUB_RESOURCE_NOT_FOUND);
     const apiLabel = "get_user_by_username";
-    const cacheKey = `gh:${apiLabel}:${username}`;
+    const cacheKey = `gh:${apiLabel}:login:${username.toLowerCase()}`;
     const cache = this.buildPublicCache(
       cacheKey, this.GET_NODE_CACHE_HOURS, data => this.visibleProfile(data)
     );
