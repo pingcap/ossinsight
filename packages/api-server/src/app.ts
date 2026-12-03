@@ -50,6 +50,8 @@ export interface AppConfig {
   TIDB_CLOUD_DATA_SERVICE_PUBLIC_KEY: string;
   TIDB_CLOUD_DATA_SERVICE_PRIVATE_KEY: string;
   PUBLIC_API_HOURLY_RATE_LIMIT: number;
+  GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE: number;
+  GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE: number;
 }
 
 declare module 'fastify' {
