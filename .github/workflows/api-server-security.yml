@@ -40,6 +40,7 @@ on:
       - 'packages/site-shell/src/safe-json.ts'
       - 'packages/sync-github-data/**'
       - 'scripts/load-collection.mjs'
+      - 'scripts/verify-collection.mjs'
       - 'scripts/lib/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/api-server-security.yml'
@@ -87,6 +88,7 @@ on:
       - 'packages/site-shell/src/safe-json.ts'
       - 'packages/sync-github-data/**'
       - 'scripts/load-collection.mjs'
+      - 'scripts/verify-collection.mjs'
       - 'scripts/lib/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/api-server-security.yml'
@@ -129,7 +131,7 @@ jobs:
           npm audit --prefix ops/collection-sync --omit=dev --audit-level=high
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
-      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs
+      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs scripts/lib/collection-verifier.test.mjs
       - name: Verify Explorer cache, recommendation identities and refresh budget
         env:
           NODE_OPTIONS: --experimental-vm-modules

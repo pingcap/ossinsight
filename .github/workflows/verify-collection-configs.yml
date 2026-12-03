@@ -22,6 +22,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Install Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -30,6 +32,14 @@ jobs:
           package-manager-cache: false
 
       - name: Verify Collection Configs
-        run: node scripts/verify-collection.mjs --fix-suggestions
+        shell: bash
+        run: |
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- configs/collections |
+              node scripts/verify-collection.mjs --fix-suggestions --changed-files
+          else
+            node scripts/verify-collection.mjs --fix-suggestions
+          fi
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
