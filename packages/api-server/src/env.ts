@@ -3,6 +3,7 @@ import { resolve } from "path";
 export const DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME = 'explorer-generate-answer';
 
 export const MAX_PLAYGROUND_DAILY_QUESTIONS = 10000;
+export const MAX_EXPLORER_HOURLY_QUESTIONS = 10000;
 
 export const APIServerEnvSchema = {
   type: 'object',
@@ -54,7 +55,10 @@ export const APIServerEnvSchema = {
       default: DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME,
     },
     EXPLORER_USER_MAX_QUESTIONS_PER_HOUR: {
-      type: 'number',
+      description: 'Maximum new Explorer questions per account in a rolling hour. Zero disables new questions for ordinary accounts.',
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_EXPLORER_HOURLY_QUESTIONS,
       default: 15
     },
     EXPLORER_USER_MAX_QUESTIONS_ON_GOING: {
