@@ -1,13 +1,14 @@
+import {accountSafeAuditContext} from '../suppressed-profiles';
 import {corsHeaders} from '../cors';
 import {isGitHubDataPath, noStoreHeaders} from '../data-cache';
-import {requestAuditContext} from '@ossinsight/types';
 import {trustedClientAddress as auditClientAddress} from '../request-policy';
 export {auditClientAddress};
+
 
 function auditRecord(route: string, request: Request | undefined, requestId: string, started: number, statusCode: number) {
   console.info(JSON.stringify({event: 'web_api_request', requestId, actor: 'public', route,
     method: request?.method || route.split(' ')[0], ...auditClientAddress(request?.headers),
-    ...requestAuditContext(route, request?.url), statusCode, durationMs: Date.now() - started}));
+    ...accountSafeAuditContext(route, request?.url), statusCode, durationMs: Date.now() - started}));
 }
 
 /** Metadata handlers return data, not Response; preserve their result and errors. */
@@ -20,7 +21,7 @@ export async function auditSitemap<T>(route: string, headers: Pick<Headers, 'get
   } catch (error) { statusCode = 500; throw error; }
   finally {
     console.info(JSON.stringify({event: 'web_api_request', requestId, actor: 'public', route, method: 'GET',
-      ...auditClientAddress(headers), ...requestAuditContext(route), statusCode, durationMs: Date.now() - started}));
+      ...auditClientAddress(headers), ...accountSafeAuditContext(route), statusCode, durationMs: Date.now() - started}));
   }
 }
 

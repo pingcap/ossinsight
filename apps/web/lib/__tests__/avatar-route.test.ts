@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {NextRequest} from 'next/server';
+import * as privacy from '../suppressed-profiles';
 import {GET} from '../../app/api/avatar/[owner]/route';
 
 const request = (owner: string) => GET(new NextRequest('https://example.test/api/avatar/sample'), {
@@ -22,7 +23,7 @@ test.each([
   ['image/jpeg', 'ffd8ffe0'],
   ['image/gif', '474946383961'],
   ['image/webp', '524946460000000057454250'],
-])('serves a matching %s avatar with the public cache policy', async (type, hex) => {
+])('serves a matching %s avatar without retaining it in public caches', async (type, hex) => {
   const bytes = Uint8Array.from(Buffer.from(hex, 'hex'));
   const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(bytes, {
     headers: {'Content-Type': type + '; charset=binary'},
@@ -32,7 +33,7 @@ test.each([
   expect(response.status).toBe(200);
   expect(response.headers.get('content-type')).toBe(type);
   expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-  expect(response.headers.get('cache-control')).toMatch(/public, max-age=86400/);
+  for (const cache of ['cache-control', 'cdn-cache-control', 'vercel-cdn-cache-control']) expect(response.headers.get(cache)).toBe('no-store');
   expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
 });
 
@@ -54,4 +55,20 @@ test.each([
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   expect(await response.text()).toBe('');
+});
+
+test('an unavailable avatar has one public response and a removed login never reaches the provider', async () => {
+  jest.spyOn(privacy, 'isSuppressedLogin').mockImplementation(login => login === 'fixture-removed');
+  const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, {status: 404}));
+  const hidden = await request('fixture-removed');
+  expect(fetcher).not.toHaveBeenCalled();
+  const missing = await request('fixture-missing');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  for (const response of [hidden, missing]) {
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe('');
+    expect(response.headers.get('x-request-id')).toBeTruthy();
+  }
+  const headers = (res: Response) => Array.from(res.headers.entries()).filter(([name]) => name !== 'x-request-id');
+  expect(headers(hidden)).toEqual(headers(missing));
 });
