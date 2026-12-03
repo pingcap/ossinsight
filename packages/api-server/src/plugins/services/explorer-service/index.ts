@@ -4,10 +4,11 @@ import {Job, Queue} from "bullmq";
 import {randomUUID} from "crypto";
 import {FastifyBaseLogger} from "fastify";
 import fp from "fastify-plugin";
-import {DateTime} from "luxon";
-import {Connection, PoolConnection, ResultSetHeader} from "mysql2/promise";
+import {DateTime, Duration} from "luxon";
+import {Connection, PoolConnection, ResultSetHeader, RowDataPacket} from "mysql2/promise";
 import crypto from "node:crypto";
 import {TiDBPlaygroundQueryExecutor} from "../../../core/executor/query-executor/TiDBPlaygroundQueryExecutor";
+import {MAX_EXPLORER_HOURLY_QUESTIONS} from '../../../env';
 import {enforceSQLPolicy} from '../../../core/playground/sql-policy';
 import {withConnection, withTransaction} from "../../../utils/db";
 import {
@@ -51,6 +52,12 @@ import {
     QuestionStatus,
     ValidateSQLResult
 } from "./types";
+
+interface HourlyQuestionRow extends RowDataPacket {
+    id: string;
+    status: QuestionStatus;
+    retrySeconds: number;
+}
 
 declare module 'fastify' {
     interface FastifyInstance {
@@ -180,13 +187,16 @@ export class ExplorerService {
             const [users] = await conn.query<any[]>('SELECT id FROM sys_users WHERE id = ? FOR UPDATE', [userId]);
             if (users.length !== 1) throw new APIError(401, 'User account unavailable.');
             // Locking the stable user row also serializes the first-ever requests.
-            const previousQuestions = await this.getUserPastHourQuestionsWithLock(conn, userId);
-            if (previousQuestions.length >= limit) {
-              const oldestQuestion = previousQuestions.reduce((prev, current) => (prev.createdAt < current.createdAt) ? prev : current);
-              const now = DateTime.utc();
-              const waitMinutes = oldestQuestion.createdAt.diff(now.minus({ hour: 1 }), ["minutes", "seconds"]);
+            if (limit === 0) {
+              throw new ExplorerTooManyRequestError('New Explorer questions are disabled for this account.', 60);
+            }
+            const previousQuestions = await this.getUserPastHourQuestionsWithLock(conn, userId, limit);
+            if (previousQuestions.length === limit) {
+              // When the allowance has been lowered, enough of the newest questions must expire.
+              const seconds = previousQuestions[limit - 1].retrySeconds;
+              const waitMinutes = Duration.fromObject({seconds}).shiftTo("minutes", "seconds");
               const waitMinutesText = waitMinutes.toHuman();
-              throw new ExplorerTooManyRequestError(`Too many questions request in the past hour, please wait ${waitMinutesText}.`, waitMinutes.minutes);
+              throw new ExplorerTooManyRequestError(`Too many questions request in the past hour, please wait ${waitMinutesText}.`, Math.max(1, Math.ceil(waitMinutes.as("minutes"))));
             }
 
             const onGongStatuses = [QuestionStatus.AnswerGenerating, QuestionStatus.SQLValidating, QuestionStatus.Waiting, QuestionStatus.Running];
@@ -694,22 +704,20 @@ export class ExplorerService {
         };
     }
 
-    async getUserPastHourQuestionsWithLock(conn: Connection, userId: number): Promise<Question[]> {
-        const connection = conn || this.tidb;
-        const [rows] = await connection.query<any[]>(`
-            SELECT
-                BIN_TO_UUID(id) AS id, hash, user_id AS userId, status, title, answer, revised_title AS revisedTitle, not_clear AS notClear,
-                assumption, combined_title AS combinedTitle, sql_can_answer AS sqlCanAnswer, query_sql AS querySQL, query_hash AS queryHash, engines, plan,
-                queue_name AS queueName, queue_job_id AS queueJobId, recommended_questions AS recommendedQuestions,
-                result, chart, answer_summary AS answerSummary, recommended, hit_cache AS hitCache,
-                created_at AS createdAt, requested_at AS requestedAt, executed_at AS executedAt, finished_at AS finishedAt,
-                spent, error_type AS errorType, error
+    private async getUserPastHourQuestionsWithLock(conn: Connection, userId: number, limit: number): Promise<HourlyQuestionRow[]> {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EXPLORER_HOURLY_QUESTIONS) {
+            throw new APIError(500, 'Invalid Explorer hourly quota configuration.');
+        }
+        const [rows] = await conn.query<HourlyQuestionRow[]>(`
+            SELECT BIN_TO_UUID(id) AS id, status,
+                   TIMESTAMPDIFF(SECOND, NOW(), created_at + INTERVAL 1 HOUR) AS retrySeconds
             FROM explorer_questions
             WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
             FOR UPDATE
-        `, [userId]);
-        return rows.map(row => this.mapRecordToQuestion(row));
+        `, [userId, limit]);
+        return rows;
     }
 
     mapRecordToQuestion(row: any): Question {
