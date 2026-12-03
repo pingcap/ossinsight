@@ -1,3 +1,4 @@
+import type {accountSuppression} from './account-suppression';
 import {isPublicQuery} from './query-access';
 import {isGitHubOwner, isGitHubLogin, isGitHubRepository, isCollectionSlug} from './github-identifiers';
 
@@ -33,12 +34,17 @@ function resourceSegment(name: string, value: string): string {
 }
 
 /** Resolve only reviewed resource shapes. Never record a raw URL, querystring or body. */
-export function requestAuditContext(route: string, rawURL?: string) {
+export function requestAuditContext(route: string, rawURL?: string, policy?: ReturnType<typeof accountSuppression>) {
   const template = route.replace(/^[A-Z]+ /, '');
   const result = {resource: template, parameters: {} as Record<string, string | number>, omittedParameterCount: 0};
   if (!rawURL || rawURL.length > 8192) return result;
   try {
     const url = new URL(rawURL, 'https://audit.invalid');
+    if (policy?.hasSuppressedAccounts) {
+      for (const [key, value] of url.searchParams) {
+        if (policy.hasSuppressedParameter({[key]: value})) return result;
+      }
+    }
     const parts = url.pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part));
     const patterns = template.split('/').filter(Boolean);
     const resolved: string[] = [];
@@ -48,6 +54,11 @@ export function requestAuditContext(route: string, rawURL?: string) {
       const catchAll = pattern === '*' || pattern.startsWith('[...');
       if (dynamic || catchAll) {
         const value = catchAll ? parts.slice(cursor).join('/') : parts[cursor] || '';
+        if (dynamic && policy?.hasSuppressedAccounts) {
+          const accountIdLookup = dynamic === 'id' && /^\/gh\/(user|organizations)\/:id\/?$/.test(template);
+          if (policy.hasSuppressedParameter({[dynamic]: value}) ||
+              (accountIdLookup && policy.isSuppressedAccountId(value))) return result;
+        }
         resolved.push(resourceSegment(dynamic || '*', value));
         cursor = catchAll ? parts.length : cursor + 1;
       } else {
