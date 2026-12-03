@@ -1,4 +1,5 @@
 import {contentSecurityPolicy} from './lib/content-security';
+import {isGitHubDataPath, noStoreHeaders} from './lib/data-cache';
 import { NextResponse, type NextRequest } from 'next/server';
 import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
@@ -31,7 +32,7 @@ const REMOVED_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 
 function suppressedResponse(kind: 'page' | 'data') {
   // 410 tells search engines the page is gone for good, so they drop it quickly.
-  const headers = {'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex'};
+  const headers = {...noStoreHeaders, 'X-Robots-Tag': 'noindex'};
   if (kind === 'page') {
     return new NextResponse(REMOVED_PAGE, {status: 410, headers: {...headers, 'Content-Type': 'text/html; charset=utf-8'}});
   }
@@ -62,7 +63,10 @@ export async function proxy(request: NextRequest) {
     if (archived === 'data') {
       const response = NextResponse.json({message: ARCHIVED_ENDPOINT_MESSAGE}, {
         status: 410,
-        headers: {'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': 'noindex'},
+        headers: {
+          ...(isGitHubDataPath(request.nextUrl.pathname) ? noStoreHeaders : {'Cache-Control': 'public, max-age=3600'}),
+          'X-Robots-Tag': 'noindex',
+        },
       });
       auditPolicyDecision(request.method, 'archive_gone', archived, response.status);
       return response;
@@ -111,7 +115,7 @@ export async function proxy(request: NextRequest) {
       console.warn(JSON.stringify({event: 'public_request_denied', requestId, kind, status: failure.status}));
       return NextResponse.json({message: failure.message, requestId}, {
         status: failure.status,
-        headers: {'Retry-After': String(failure.retryAfter), 'Cache-Control': 'no-store'},
+        headers: {...noStoreHeaders, 'Retry-After': String(failure.retryAfter)},
       });
     }
     const response = next;
@@ -121,7 +125,7 @@ export async function proxy(request: NextRequest) {
   } catch {
     console.error(JSON.stringify({event: 'public_request_quota_unavailable', requestId}));
     return NextResponse.json({message: 'Request quota temporarily unavailable.', requestId}, {
-      status: 503, headers: {'Retry-After': '5', 'Cache-Control': 'no-store'},
+      status: 503, headers: {...noStoreHeaders, 'Retry-After': '5'},
     });
   }
 }
