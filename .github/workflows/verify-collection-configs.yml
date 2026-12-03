@@ -31,6 +31,9 @@ jobs:
           node-version: '24.22.2'
           package-manager-cache: false
 
+      - name: Install collection dependencies
+        run: npm ci --prefix ops/collection-sync --ignore-scripts --no-fund
+
       - name: Verify Collection Configs
         shell: bash
         run: |
