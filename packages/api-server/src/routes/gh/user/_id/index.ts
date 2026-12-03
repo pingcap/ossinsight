@@ -1,3 +1,4 @@
+import { githubIdSchema } from '@ossinsight/types';
 import { FastifyPluginAsync } from 'fastify';
 
 interface IParams {
@@ -10,7 +11,7 @@ export const schema = {
     required: ['id'],
     properties: {
       id: {
-        type: 'number',
+        ...githubIdSchema,
         description: 'The id of the user.',
       }
     }

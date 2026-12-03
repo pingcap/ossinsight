@@ -1,3 +1,4 @@
+import {isGitHubOwner, isGitHubRepository} from '@ossinsight/types';
 import {MySQLPromisePool} from "@fastify/mysql";
 import {createRepositoryVisibilityFilter, RepositoryOwner} from '../../../utils/repository-visibility';
 import {ResultSetHeader} from "mysql2";
@@ -75,6 +76,7 @@ export class RepoService {
 
     // Get repository id by owner and repo name.
     async getRepoId(owner: string, repo: string, conn?: Connection): Promise<number> {
+        if (!isGitHubOwner(owner) || !isGitHubRepository(repo)) throw new APIError(400, 'Invalid GitHub repository.');
         const fullName = `${owner}/${repo}`;
         if (!this.visibleRepo(fullName, {})) {
             throw new APIError(404, `Repo ${fullName} not found`);
