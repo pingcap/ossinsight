@@ -13,6 +13,8 @@ Set with the `WIDGET_MODE` environment variable.
 | `notice` (default) | Until the shutdown | The live image from the widget service with a notice bar underneath. If the widget service fails, the last available snapshot is used. |
 | `retired` | From the shutdown | The stored snapshot with a "shut down" bar underneath. Addresses without a snapshot get the bar on its own. The widget service is no longer contacted. |
 
+Images requested by account ID or owner ID use `Cache-Control: no-store` so each request checks the current account-removal policy. After retirement, an unavailable account image returns the same notice as a missing snapshot. Routing middleware serves the unavailable response before the CDN cache, and the image handler also checks before contacting the snapshot store or renderer. If the standalone notice artwork or wording changes, run `npx tsx scripts/render-retired-notice.ts` in this directory to regenerate both color schemes.
+
 Every other path is passed to the widget service by the rewrites in `vercel.json`.
 
 The gateway supplies the same browser security headers on rewrites, images,

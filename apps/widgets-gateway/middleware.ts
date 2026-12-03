@@ -1,6 +1,7 @@
 import { responseHeaders } from './lib/response-headers';
+import { thumbnailInput, unavailableThumbnail } from './lib/unavailable-thumbnail';
 import { next } from '@vercel/functions/middleware';
-import { isSuppressedRequest, parseSuppressedAccounts } from './lib/suppression';
+import { isSuppressedRequest, isThumbnailPath, parseSuppressedAccounts } from './lib/suppression';
 
 const suppressedAccounts = parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS);
 
@@ -21,12 +22,21 @@ export default function middleware(request: Request) {
   const method = ['GET', 'HEAD', 'OPTIONS'].includes(request.method) ? request.method : 'other';
   console.info(JSON.stringify({
     event: 'widget_gateway_request', requestId: crypto.randomUUID(), method, route,
-    decision: removed ? 'not_found' : 'forwarded',
+    decision: removed ? 'unavailable' : 'forwarded',
   }));
+  if (removed && isThumbnailPath(url.pathname)) {
+    const retired = process.env.WIDGET_MODE === 'retired';
+    const input = thumbnailInput(request.method, url, retired);
+    const reply = 'error' in input ? input.error : unavailableThumbnail(url, retired);
+    return new Response(request.method === 'HEAD' ? null : reply.body, {
+      status: reply.status,
+      headers: { ...responseHeaders, ...reply.headers },
+    });
+  }
   if (removed) {
     return new Response('Not found', {
       status: 404,
-      headers: { ...responseHeaders, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'X-Widget-Gateway': 'removed' },
+      headers: { ...responseHeaders, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
   return next({headers: responseHeaders});

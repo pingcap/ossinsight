@@ -25,6 +25,16 @@ export function parseSuppressedAccounts(value: string | undefined): SuppressedAc
 /** Widget parameters that name an account by its numeric id. */
 const ACCOUNT_ID_PARAMS = ['user_id', 'owner_id'];
 
+/** Only these paths are rendered by the gateway's own thumbnail handler. */
+export function isThumbnailPath(pathname: string): boolean {
+  return pathname === '/api/thumbnail' || /^\/widgets\/[^/]+\/[^/]+\/thumbnail\.png$/.test(pathname);
+}
+
+/** An account-bound image must recheck visibility before reusing a snapshot. */
+export function hasAccountSelector(url: URL): boolean {
+  return ACCOUNT_ID_PARAMS.some(name => url.searchParams.has(name));
+}
+
 /** True when the request would show a widget or page about a suppressed account. */
 export function isSuppressedRequest(url: URL, accounts: ReadonlyArray<SuppressedAccount>): boolean {
   if (accounts.length === 0) {
