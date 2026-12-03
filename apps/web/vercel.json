@@ -2,6 +2,25 @@
   "relatedProjects": [
     "prj_MGvL5diJ4d5aAIxrubFRKA1LGvCp"
   ],
+  "images": {
+    "sizes": [640],
+    "localPatterns": [],
+    "remotePatterns": []
+  },
+  "redirects": [
+    {
+      "source": "/_next/image",
+      "has": [
+        {
+          "type": "query",
+          "key": "url",
+          "value": "^/img/explore/(?<artwork>img[12]|ads-prompts|ads-2|footer-icon-[123])[.]png$"
+        }
+      ],
+      "destination": "/img/explore/:artwork.png",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

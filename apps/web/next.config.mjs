@@ -89,6 +89,7 @@ const nextConfig = {
     contentSecurityPolicy: "default-src 'none'; script-src 'none'; sandbox;",
     // The UI renders packaged artwork directly. The server has no remote image sources.
     unoptimized: true,
+    localPatterns: [],
     remotePatterns: [],
   },
 }
