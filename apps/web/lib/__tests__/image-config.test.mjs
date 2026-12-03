@@ -11,23 +11,24 @@ import nextConfig from '../../next.config.mjs';
 test('the web app serves its packaged artwork directly', async () => {
   assert.equal(nextConfig.images.unoptimized, true);
   const vercel = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
-  for (const config of [nextConfig.images, vercel.images]) {
-    assert.deepEqual(config.remotePatterns, []);
-    assert.deepEqual(config.localPatterns, []);
-  }
-  const redirect = vercel.routes.find(rule => new RegExp(rule.src).test('/_next/image'));
-  assert.equal(redirect.status, 307);
-  assert.equal(redirect.has[0].key, 'url');
-  const legacyName = new RegExp(redirect.has[0].value);
+  assert.deepEqual(nextConfig.images.remotePatterns, []);
+  assert.deepEqual(nextConfig.images.localPatterns, []);
+  assert.deepEqual(vercel.images.remotePatterns, []);
+  assert.deepEqual(vercel.images.qualities, [75]);
+  assert.deepEqual(vercel.images.formats, ['image/webp']);
+  assert.deepEqual(vercel.images.sizes, [...imageConfigDefault.imageSizes, ...imageConfigDefault.deviceSizes]);
+  assert.equal(vercel.images.localPatterns.length, 1);
+  const [allowed] = vercel.images.localPatterns;
+  assert.equal(allowed.search, '');
+  const legacyName = new RegExp(allowed.pathname);
   for (const name of ['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']) {
-    const path = '/img/explore/' + name + '.png';
-    assert.equal(legacyName.exec(path)?.groups?.artwork, name);
-    assert.equal(redirect.headers.Location.replace('$artwork', name), path);
+    const file = '/img/explore/' + name + '.png';
+    assert.ok(legacyName.test(file));
+    const asset = await readFile(new URL('../../public' + file, import.meta.url));
+    assert.equal(asset.subarray(1, 4).toString(), 'PNG');
   }
-  assert.equal(legacyName.test('/img/unlisted.png'), false);
+  assert.equal(legacyName.test('/img/explore/unlisted.png'), false);
   const src = '/img/explore/img1.png';
-  const asset = await readFile(new URL('../../public' + src, import.meta.url));
-  assert.equal(asset.subarray(1, 4).toString(), 'PNG');
   const image = React.createElement(ImageModule.default || ImageModule, {src, width: 456, height: 241, alt: 'Preview'});
   const html = renderToStaticMarkup(React.createElement(ImageConfigContext.Provider,
     {value: {...imageConfigDefault, ...nextConfig.images}}, image));
