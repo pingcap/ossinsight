@@ -1,4 +1,4 @@
-INSERT INTO mv_repo_countries_issue_commenter_role(repo_id, country_code, first_seen_at)
+INSERT INTO mv_repo_countries_pr_commenter_role(repo_id, country_code, first_seen_at)
 SELECT
     /*+ READ_FROM_STORAGE(TIFLASH[ge, gu]) */
     ge.repo_id,
@@ -10,7 +10,7 @@ JOIN mv_repo_pull_requests rpr ON ge.repo_id = rpr.repo_id AND ge.number = rpr.n
 WHERE
     ge.type = 'IssueCommentEvent'
     AND ge.org_id != 0
-    AND ge.created_at BETWEEN :from AND :to
+    AND ge.created_at >= :from AND ge.created_at < :to
     AND gu.country_code NOT IN ('N/A', 'UND', '')
 GROUP BY ge.repo_id, gu.country_code
 ON DUPLICATE KEY UPDATE

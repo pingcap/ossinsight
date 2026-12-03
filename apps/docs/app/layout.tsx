@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { RootProvider } from 'fumadocs-ui/provider/next';
 import { Geist } from 'next/font/google';
+import {headers} from 'next/headers';
 import { SharedSiteHeader } from '@/components/shared-site-header';
+import { isPastSunset, SunsetBanner } from '@repo/site-shell/src/sunset-banner';
 import { QueryProvider } from '@/components/query-provider';
 import './globals.css';
 
@@ -28,11 +30,12 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html
       lang="en"
@@ -55,11 +58,15 @@ export default function RootLayout({
               enabled: true,
             }}
             theme={{
+              nonce,
               defaultTheme: 'dark',
               enableSystem: false,
               enabled: true,
             }}
           >
+            {/* Docs pages render per request, so the banner turns to past tense on the sunset day
+                without a redeploy. OSSINSIGHT_SITE_MODE=archive forces it, e.g. on a preview. */}
+            <SunsetBanner app="docs" archived={isPastSunset() || process.env.OSSINSIGHT_SITE_MODE === 'archive'} />
             <SharedSiteHeader />
             {children}
           </RootProvider>

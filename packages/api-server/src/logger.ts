@@ -1,7 +1,8 @@
-import pino from "pino";
-import LoggerOptions = pino.LoggerOptions;
+import type {LoggerOptions} from 'pino';
+import {serviceLogPrivacy} from './utils/log-privacy';
 
 const opts: LoggerOptions = {
+  ...serviceLogPrivacy,
   base: {
     service: 'api-server'
   },
@@ -24,11 +25,12 @@ const opts: LoggerOptions = {
             tracesSampleRate: 1.0,
           },
           tags: ['service'],
-          withLogRecord: true,
+          withLogRecord: false,
         }
       }
     ]
   },
 };
 
-module.exports = pino(opts);
+// fastify-cli passes this module as Fastify's logger configuration.
+module.exports = opts;

@@ -37,6 +37,18 @@ const TITLE_STYLES = {
 } as const;
 
 export default function ChartTemplate (props: ChartTemplateProps) {
+  const quality = getWidgetDataQuality(props.name);
+  if (quality === 'blocked') {
+    const level = props.titleLevel ?? 'h4';
+    return <div>
+      {props.title && React.createElement(level, { className: TITLE_STYLES[level] }, props.title)}
+      <DataQualityNotice />
+    </div>;
+  }
+  return <AvailableOrgChart {...props} tainted={quality === 'tainted'} />;
+}
+
+function AvailableOrgChart (props: ChartTemplateProps & { tainted: boolean }) {
   const {
     name,
     searchParams = {},
@@ -97,7 +109,7 @@ export default function ChartTemplate (props: ChartTemplateProps) {
           {sql && <ShowSQLInline sql={sql} queryName={queryName} queryParams={queryParams} />}
         </div>
       )}
-      {getWidgetDataQuality(name) === 'tainted' && (
+      {props.tainted && (
         <DataQualityNotice variant="inline" className="mb-3" />
       )}
       <div
@@ -107,7 +119,7 @@ export default function ChartTemplate (props: ChartTemplateProps) {
           height: height ? `${height}px` : undefined,
         }}
       >
-        <ErrorBoundary errorComponent={({ error }) => <p className='p-2 text-red-700 font-medium leading-6'>{error.message}</p>}>
+        <ErrorBoundary errorComponent={({ error }) => <p className='p-2 text-red-700 font-medium leading-6'>{error instanceof Error ? error.message : 'Unable to load chart.'}</p>}>
           <OrgChart
             className='w-full h-full overflow-hidden'
             name={name}

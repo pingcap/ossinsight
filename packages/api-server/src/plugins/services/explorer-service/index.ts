@@ -7,8 +7,8 @@ import fp from "fastify-plugin";
 import {DateTime} from "luxon";
 import {Connection, PoolConnection, ResultSetHeader} from "mysql2/promise";
 import crypto from "node:crypto";
-import {pino} from "pino";
 import {TiDBPlaygroundQueryExecutor} from "../../../core/executor/query-executor/TiDBPlaygroundQueryExecutor";
+import {enforceSQLPolicy} from '../../../core/playground/sql-policy';
 import {withConnection, withTransaction} from "../../../utils/db";
 import {
     APIError,
@@ -21,7 +21,6 @@ import {
     ExplorerResolveQuestionError,
     ExplorerSetQuestionTagsError,
     ExplorerTooManyRequestError,
-    SQLUnsupportedFunctionError,
     ValidateSQLError
 } from "../../../utils/error";
 import sleep from "../../../utils/sleep";
@@ -52,7 +51,6 @@ import {
     QuestionStatus,
     ValidateSQLResult
 } from "./types";
-import BaseLogger = pino.BaseLogger;
 
 declare module 'fastify' {
     interface FastifyInstance {
@@ -100,13 +98,15 @@ export interface ExplorerOption {
     outputAnswerInStream: boolean;
 }
 
+const readableFeedbackQuestion = 'q.id = UUID_TO_BIN(?) AND (q.user_id = ? OR q.recommended = 1)';
+
 export class ExplorerService {
     private options: ExplorerOption;
 
     constructor(
       private readonly logger: FastifyBaseLogger,
-      private readonly tidb: MySQLPromisePool,
-      private readonly botService: BotService,
+      private readonly tidb: Pick<MySQLPromisePool, 'query' | 'getConnection'>,
+      private readonly botService: Pick<BotService, "questionToAnswerInStream" | "questionToAnswerInNonStream">,
       private readonly playgroundQueryExecutor: TiDBPlaygroundQueryExecutor,
       private readonly lowConcurrentQueue: Queue,
       private readonly highConcurrentQueue: Queue,
@@ -138,14 +138,14 @@ export class ExplorerService {
         }
 
         // Prepare the new question.
-        logger.info("Creating a new question: %s", normalizedQuestion);
+        logger.info({event: 'answer_create', actorId: userId}, 'Creating question');
         const questionHash = this.getQuestionHash(normalizedQuestion);
 
         // Check if the question is cached.
         if (!ignoreCache) {
-          const cachedQuestion = await this.getLatestQuestionByHash(questionHash, this.options.generateSQLCacheTTL);
-          if (cachedQuestion) {
-            logger.info("Question is cached, returning cached question (hash: %s).", questionHash);
+          const cachedQuestion = await this.getLatestQuestionByHash(questionHash, this.options.generateSQLCacheTTL, userId);
+          if (cachedQuestion && cachedQuestion.userId === userId && this.normalizeQuestion(cachedQuestion.title) === normalizedQuestion) {
+            logger.info('Using cached question');
 
             return {
               ...cachedQuestion,
@@ -177,7 +177,9 @@ export class ExplorerService {
         }
         await withTransaction(this.tidb, async (conn: Connection) => {
           if (!ignoreRateLimit) {
-            // Notice: Using FOR UPDATE, pessimistic locking controls a single user to request question serially.
+            const [users] = await conn.query<any[]>('SELECT id FROM sys_users WHERE id = ? FOR UPDATE', [userId]);
+            if (users.length !== 1) throw new APIError(401, 'User account unavailable.');
+            // Locking the stable user row also serializes the first-ever requests.
             const previousQuestions = await this.getUserPastHourQuestionsWithLock(conn, userId);
             if (previousQuestions.length >= limit) {
               const oldestQuestion = previousQuestions.reduce((prev, current) => (prev.createdAt < current.createdAt) ? prev : current);
@@ -200,7 +202,7 @@ export class ExplorerService {
           await this.createQuestion(conn, question);
         }, {
           onError: (conn, err) => {
-            logger.error(err, `Failed to create a new question: ${err.message}`);
+            logger.error('Failed to create question');
             if (err instanceof ExplorerTooManyRequestError) {
               throw err;
             } else if (err instanceof APIError) {
@@ -215,6 +217,7 @@ export class ExplorerService {
     }
 
     async prepareQuestion(question: Question, outputAnswerInStream?: boolean): Promise<Question> {
+        if (question.hitCache) return question;
         const { id: questionId } = question;
         const logger = this.logger.child({ questionId: questionId });
 
@@ -235,14 +238,15 @@ export class ExplorerService {
 
             // Update question status.
             question.status = QuestionStatus.SQLValidating;
-            question.queryHash = this.getQueryHash(question.querySQL);
             await this.updateQuestion(question);
 
             // Validate the generated SQL.
             let statementType;
             try {
-                logger.info({ querySQL: question.querySQL }, "Validating the generated SQL.");
+                logger.info('Validating generated SQL');
                 const res = this.validateSQL(question.querySQL!);
+                question.querySQL = res.sql;
+                question.queryHash = this.getQueryHash(res.sql);
                 statementType = res.statementType;
             } catch (err: any) {
                 if (err instanceof ValidateSQLError) {
@@ -258,9 +262,9 @@ export class ExplorerService {
             }
 
             // Try to get SQL result from cache.
-            const cachedResult = await this.getCachedSQLResult(question.queryHash, this.options.querySQLCacheTTL);
+            const cachedResult = await this.getCachedSQLResult(question.queryHash, question.querySQL, question.userId, this.options.querySQLCacheTTL);
             if (cachedResult) {
-                logger.info({ queryHash: question.queryHash }, "SQL result is cached, returning cached result.", question.queryHash);
+                logger.info('Using cached query result');
                 await this.saveQuestionResult(questionId, QuestionStatus.Success, cachedResult);
                 question = {
                     ...question,
@@ -312,9 +316,9 @@ export class ExplorerService {
     }
 
     // TODO: refactor it, make it more readable.
-    async generateAnswer(logger: BaseLogger, question: Question, outputInStream: boolean): Promise<string | null> {
+    async generateAnswer(logger: FastifyBaseLogger, question: Question, outputInStream: boolean): Promise<string | null> {
         let responseText: string | null = null;
-        const { id: questionId, title } = question;
+        const {title} = question;
         for (let i = 1; i <= 3; i++) {
             try {
                 if (outputInStream) {
@@ -325,9 +329,9 @@ export class ExplorerService {
                         question.answer = answer;
                         try {
                             await this.updateQuestion(question);
-                            logger.info({ key: key, value: value }, `Updated answer field.`)
+                            logger.info('Updated answer field');
                         } catch (e) {
-                            logger.error(e, `Failed to update question with field ${key} = ${value}.`)
+                            logger.error('Failed to update answer field');
                         }
                     });
                 } else {
@@ -354,7 +358,7 @@ export class ExplorerService {
             } catch (e: any) {
                 // Reset the question and answer, and try again.
                 if (i < 3) {
-                    logger.warn(e, `Failed to generate answer for question ${questionId}, retrying (${i + 1}/3)...`);
+                    logger.warn({attempt: i + 1}, 'Retrying answer generation');
 
                     question.revisedTitle = undefined;
                     question.notClear = undefined;
@@ -393,9 +397,9 @@ export class ExplorerService {
         return responseText;
     }
 
-    async getSQLExecutionPlanAndEngines(logger: BaseLogger, querySQL: string): Promise<[string[], Record<string, string>[]]> {
+    async getSQLExecutionPlanAndEngines(logger: FastifyBaseLogger, querySQL: string): Promise<[string[], Record<string, string>[]]> {
         try {
-            logger.info({ querySQL }, "Getting the execution plan and storage engines for the SQL.");
+            logger.info('Requesting query execution plan');
             const plan = await this.getSQLExecutionPlan(querySQL);
             return [this.getStorageEnginesFromPlan(plan), plan];
         } catch (err: any) {
@@ -415,7 +419,7 @@ export class ExplorerService {
         }
     }
 
-    async pushJobToQueue(logger: BaseLogger, question: Question) {
+    async pushJobToQueue(logger: FastifyBaseLogger, question: Question) {
         if (!question.queueJobId) {
             logger.warn("No job id provided, the question will not be executed.");
             return;
@@ -431,13 +435,13 @@ export class ExplorerService {
         switch (question.queueName) {
             case QuestionQueueNames.Low:
                 log.info("Pushing the question to the low concurrent queue.");
-                await this.lowConcurrentQueue.add(QuestionQueueNames.Low, question, {
+                await this.lowConcurrentQueue.add(QuestionQueueNames.Low, {id: question.id}, {
                     jobId: question.queueJobId
                 });
                 break;
             case QuestionQueueNames.High:
                 log.info("Pushing the question to the high concurrent queue.");
-                await this.highConcurrentQueue.add(QuestionQueueNames.High, question, {
+                await this.highConcurrentQueue.add(QuestionQueueNames.High, {id: question.id}, {
                     jobId: question.queueJobId
                 });
                 break;
@@ -452,30 +456,14 @@ export class ExplorerService {
     }
 
     private validateSQL(sql: string): ValidateSQLResult {
-        // Notice: node-sql-parser doesn't support `SHOW INDEXES FROM` syntax.
-        if (/^show\s+indexes\s+from\s+\S+/igm.test(sql)) {
-            return {
-                sql: sql,
-                statementType: 'show',
-            };
-        }
-
-        if (/rand\(.*\)/ig.test(sql)) {
-            throw new SQLUnsupportedFunctionError( 'Didn\'t support SQL contains `rand()` function');
-        }
-
-        if (/sleep\(.*\)/ig.test(sql)) {
-            throw new SQLUnsupportedFunctionError( 'Didn\'t support SQL contains `sleep()` function');
-        }
-
         return {
-            sql: sql,
+            sql: enforceSQLPolicy(sql),
             statementType: 'select'
         };
     }
 
     async getSQLExecutionPlan(sql: string) {
-        const [rows] = await this.tidb.query<any[]>('explain format = "brief" ' + sql);
+        const [rows] = await this.playgroundQueryExecutor.execute<any[]>('explain:explorer', sql);
         return rows;
     }
 
@@ -500,13 +488,17 @@ export class ExplorerService {
     }
 
     private getQueryHash(sql: string): string {
-        sql.replaceAll(/\s+/g, ' ');
-        return crypto.createHash('sha256').update(sql, 'binary').digest('hex');
+        return crypto.createHash('sha256').update('explorer:sql:v2\0').update(sql, 'utf8').digest('hex');
     }
 
-    private getQuestionHash(sql: string): string {
-        sql.replaceAll(/\s+/g, ' ');
-        return crypto.createHash('sha256').update(sql, 'binary').digest('hex');
+    private getQuestionHash(title: string): string {
+        return crypto.createHash('sha256').update('explorer:question:v2\0').update(title, 'utf8').digest('hex');
+    }
+
+    // A legacy digest is only a lookup hint. Its original title must match
+    // before an existing recommendation can be reused.
+    private legacyQuestionHash(title: string): string {
+        return crypto.createHash('sha256').update(title, 'latin1').digest('hex');
     }
 
     // CRUD.
@@ -626,7 +618,8 @@ export class ExplorerService {
                 BIN_TO_UUID(id) AS id, hash, user_id AS userId, status, title, answer, revised_title AS revisedTitle, not_clear AS notClear, 
                 assumption, combined_title AS combinedTitle, sql_can_answer AS sqlCanAnswer, query_sql AS querySQL, query_hash AS queryHash, engines, plan,
                 queue_name AS queueName, queue_job_id AS queueJobId, recommended_questions AS recommendedQuestions, 
-                result, chart, answer_summary AS answerSummary, recommended, hit_cache AS hitCache, 
+                result, chart, answer_summary AS answerSummary, recommended, hit_cache AS hitCache,
+                batch_job_id AS batchJobId, need_review AS needReview,
                 created_at AS createdAt, requested_at AS requestedAt, executed_at AS executedAt, finished_at AS finishedAt, 
                 spent, error_type AS errorType, error
             FROM explorer_questions
@@ -646,7 +639,7 @@ export class ExplorerService {
         return question;
     }
 
-    async getLatestQuestionByHash(questionHash: string, ttl: number): Promise<Question | null> {
+    async getLatestQuestionByHash(questionHash: string, ttl: number, userId: number): Promise<Question | null> {
         const [rows] = await this.tidb.query<any[]>(`
             SELECT
                 BIN_TO_UUID(id) AS id, hash, user_id AS userId, status, title, answer, revised_title AS revisedTitle, not_clear AS notClear,
@@ -658,67 +651,47 @@ export class ExplorerService {
             FROM explorer_questions
             WHERE
                 hash = ?
+                AND user_id = ?
                 AND status IN (?)
                 AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND)
             ORDER BY created_at DESC
             LIMIT 1
-        `, [questionHash, QuestionStatus.Success, ttl]);
+        `, [questionHash, userId, QuestionStatus.Success, ttl]);
         if (rows.length !== 1) {
             return null;
         }
         return this.mapRecordToQuestion(rows[0]);
     }
 
-    async getRecommendedQuestionsByHash(conn: Connection, questionHash: string): Promise<Question[]> {
+    private async getRecommendedIdsForTitle(conn: Connection, question: Question): Promise<string[]> {
+        const title = this.normalizeQuestion(question.title);
+        const hashes = [this.getQuestionHash(title), this.legacyQuestionHash(title), question.hash];
         const [rows] = await conn.query<any[]>(`
-            SELECT
-                BIN_TO_UUID(id) AS id, hash, user_id AS userId, status, title, answer, revised_title AS revisedTitle, not_clear AS notClear,
-                assumption, combined_title AS combinedTitle, sql_can_answer AS sqlCanAnswer, query_sql AS querySQL, query_hash AS queryHash, engines, plan,
-                queue_name AS queueName, queue_job_id AS queueJobId, recommended_questions AS recommendedQuestions,
-                result, chart, answer_summary AS answerSummary, recommended, hit_cache AS hitCache,
-                created_at AS createdAt, requested_at AS requestedAt, executed_at AS executedAt, finished_at AS finishedAt,
-                spent, error_type AS errorType, error
-            FROM explorer_questions
-            WHERE hash = ? AND recommended = 1
-        `, [questionHash]);
-        return rows.map(this.mapRecordToQuestion);
+            SELECT BIN_TO_UUID(id) AS id, title FROM explorer_questions
+            WHERE hash IN (?) AND recommended = 1
+        `, [hashes]);
+        return rows.filter(row => this.normalizeQuestion(row.title) === title).map(row => row.id);
     }
 
-    async getLatestQuestionByQueryHash(queryHash: string, ttl: number): Promise<Question | null> {
+    async getCachedSQLResult(queryHash: string, sql: string, userId: number, ttl: number): Promise<QuestionQueryResultWithChart | null> {
+        if (!queryHash) return null;
         const [rows] = await this.tidb.query<any[]>(`
-            SELECT
-                BIN_TO_UUID(id) AS id, hash, user_id AS userId, status, title, answer, revised_title AS revisedTitle, not_clear AS notClear,
-                assumption, combined_title AS combinedTitle, sql_can_answer AS sqlCanAnswer, query_sql AS querySQL, query_hash AS queryHash, engines, plan,
-                queue_name AS queueName, queue_job_id AS queueJobId, recommended_questions AS recommendedQuestions,
-                result, chart, answer_summary AS answerSummary, recommended, hit_cache AS hitCache,
-                created_at AS createdAt, requested_at AS requestedAt, executed_at AS executedAt, finished_at AS finishedAt,
-                spent, error_type AS errorType, error
+            SELECT result, chart, spent, executed_at AS executedAt, finished_at AS finishedAt
             FROM explorer_questions
-            WHERE query_hash = ? AND status = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND)
+            WHERE query_hash = ? AND user_id = ? AND BINARY query_sql = BINARY ?
+                AND status = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND)
             ORDER BY created_at DESC
             LIMIT 1
-        `, [queryHash, QuestionStatus.Success, ttl]);
-        if (rows.length !== 1) {
-            return null;
-        }
-        return this.mapRecordToQuestion(rows[0]);
-    }
-
-    async getCachedSQLResult(queryHash: string, ttl: number): Promise<QuestionQueryResultWithChart | null> {
-        if (!queryHash) {
-            return null;
-        }
-        const question = await this.getLatestQuestionByQueryHash(queryHash, ttl);
-        if (!question) {
-            return null;
-        }
+        `, [queryHash, userId, sql, QuestionStatus.Success, ttl]);
+        if (!rows.length) return null;
+        const row = rows[0];
         return {
-            result: question.result!,
-            executedAt: question.executedAt!,
-            finishedAt: question.finishedAt!,
-            spent: question.spent!,
-            chart: question.chart!,
-        }
+            result: row.result,
+            chart: row.chart,
+            spent: row.spent,
+            executedAt: DateTime.fromJSDate(row.executedAt),
+            finishedAt: DateTime.fromJSDate(row.finishedAt),
+        };
     }
 
     async getUserPastHourQuestionsWithLock(conn: Connection, userId: number): Promise<Question[]> {
@@ -744,6 +717,7 @@ export class ExplorerService {
             ...row,
             sqlCanAnswer: row.sqlCanAnswer === 1,
             recommended: row.recommended === 1,
+            needReview: row.needReview === 1,
             hitCache: row.hitCache === 1,
             createdAt: row.createdAt instanceof Date ? DateTime.fromJSDate(row.createdAt) : undefined,
             requestedAt: row.createdAt instanceof Date ? DateTime.fromJSDate(row.requestedAt) : undefined,
@@ -817,7 +791,7 @@ export class ExplorerService {
                 const connectionId = connections[0].connectionId;
 
                 try {
-                    return await this.playgroundQueryExecutor.executeWithConn(conn, `explorer-sql-${questionId}`, {
+                    return await this.playgroundQueryExecutor.executeWithConn(conn, 'explorer-sql', {
                         sql: markedSQL,
                         timeout: this.options.querySQLTimeout
                     }) as [any[], any[]];
@@ -830,7 +804,7 @@ export class ExplorerService {
                             conn.destroy();
                             this.logger.info(`Killed the connection: ${connectionId}`);
                         } catch (err2) {
-                            this.logger.error(err2, `Failed to kill the connection: ${connectionId}`);
+                            this.logger.error({questionId}, 'Failed to terminate timed-out query');
                         }
                     }
                     throw err;
@@ -1026,8 +1000,7 @@ export class ExplorerService {
         const message = 'Failed to set question tags.';
         this.logger.error({
           questionId: questionId,
-          tagIds: newTagIds,
-          err,
+          tagCount: newTagIds.length,
         }, message);
         throw new ExplorerSetQuestionTagsError(500, message, err);
       }
@@ -1055,7 +1028,7 @@ export class ExplorerService {
             `, [n]);
             }
         } catch (err: any) {
-            this.logger.error(`Failed to get recommend questions: ${err.message}`);
+            this.logger.error('Failed to get recommended questions');
         }
 
         return this.mapToRecommendQuestions(questions);
@@ -1122,27 +1095,67 @@ export class ExplorerService {
     }
 
     async saveRecommendQuestions(questions: RecommendQuestion[]): Promise<void> {
-        const questionValues = questions.filter((q) => {
-            return q.title != ''
-        }).map(({ hash, title, aiGenerated }) => {
-            const hashValue = hash ? hash : this.getQuestionHash(title);
-            const aiGeneratedValue = aiGenerated || false;
-            return [hashValue, title, aiGeneratedValue];
-        })
-        if (questionValues.length === 0) {
-            return;
+        const entries = questions.filter(q => q.title !== '').map(q => ({
+            title: q.title,
+            aiGenerated: q.aiGenerated || false,
+            key: this.getQuestionHash(q.title),
+            candidates: [q.hash, this.legacyQuestionHash(q.title)].filter(Boolean),
+        }));
+        if (entries.length === 0) return;
+        const candidates = [...new Set(entries.flatMap(q => [q.key, ...q.candidates]))];
+        const [rows] = await this.tidb.query<any[]>(
+            'SELECT hash, title FROM explorer_recommend_questions WHERE hash IN (?)', [candidates],
+        );
+        const storedTitles = new Map<string, string>(rows.map(row => [row.hash, row.title]));
+        const values = entries.map(({key, title, candidates, aiGenerated}) => {
+            const existing = [key, ...candidates].find(hash => storedTitles.get(hash) === title);
+            return [existing ?? key, title, aiGenerated];
+        });
+        await this.tidb.query(`
+            INSERT INTO explorer_recommend_questions(hash, title, ai_generated) VALUES ?
+            ON DUPLICATE KEY UPDATE ai_generated = IF(BINARY title = BINARY VALUES(title), VALUES(ai_generated), ai_generated)
+        `, [values]);
+    }
+
+    private async auditPrivilegedOperation(action: string, resource: string, audit: {userId: number; requestId: string}, run: () => Promise<void>, changes?: {tagIds: number[]}): Promise<void> {
+        if (!audit || !Number.isSafeInteger(audit.userId) || audit.userId <= 0 || !audit.requestId) {
+            throw new APIError(401, 'A verified operator identity is required.');
         }
-        const [rs] = await this.tidb.query<ResultSetHeader>(`
-            INSERT INTO explorer_recommend_questions(hash, title, ai_generated)
-            VALUES ?
-            ON DUPLICATE KEY UPDATE title = VALUES(title), ai_generated = VALUES(ai_generated)
-        `, [questionValues]);
-        if (rs.affectedRows === 0) {
-            throw new APIError(500, 'Failed to save the recommend questions.');
+        const record = {event: 'explorer_privileged_operation', actor: `user:${audit.userId}`, userId: audit.userId,
+            requestId: audit.requestId, action, resource, ...changes};
+        this.logger.info({...record, outcome: 'started'});
+        try {
+            await run();
+            this.logger.info({...record, outcome: 'completed'});
+        } catch (error) {
+            this.logger.error({...record, outcome: 'failed'});
+            throw error;
         }
     }
 
-    async recommendQuestion(questionId: string): Promise<void> {
+    async recommendQuestion(questionId: string, audit: {userId: number; requestId: string}): Promise<void> {
+        return this.auditPrivilegedOperation('recommend', `question:${questionId}`, audit, () => this.recommendQuestionInternal(questionId));
+    }
+
+    async cancelRecommendQuestion(questionId: string, audit: {userId: number; requestId: string}): Promise<void> {
+        return this.auditPrivilegedOperation('cancel_recommendation', `question:${questionId}`, audit, () => this.cancelRecommendQuestionInternal(questionId));
+    }
+
+    async updateQuestionTags(questionId: string, tagIds: number[], audit: {userId: number; requestId: string}): Promise<void> {
+        if (!Array.isArray(tagIds) || tagIds.length > 100 || tagIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+            throw new APIError(400, 'Invalid tag IDs.');
+        }
+        return this.auditPrivilegedOperation('replace_tags', `question:${questionId}`, audit, async () => {
+            await withTransaction(this.tidb, conn => this.setQuestionTags(conn, questionId, tagIds));
+        }, {tagIds});
+    }
+
+    async refreshRecommendQuestions(audit: {userId: number; requestId: string}): Promise<void> {
+        return this.auditPrivilegedOperation('refresh_recommendations', 'all_recommended_questions', audit,
+            () => this.refreshRecommendQuestionsInternal(audit));
+    }
+
+    private async recommendQuestionInternal(questionId: string): Promise<void> {
         const question = await this.getQuestionByIdOrError(questionId);
 
         await withTransaction(this.tidb, async (conn) => {
@@ -1151,10 +1164,9 @@ export class ExplorerService {
             throw new ExplorerRecommendQuestionError(401, 'Question hash is empty.');
           }
 
-          const oldQuestions = await this.getRecommendedQuestionsByHash(conn, hash);
-          const oldQuestionIds = oldQuestions.map((q) => q.id);
+          const oldQuestionIds = await this.getRecommendedIdsForTitle(conn, question);
           let oldTagIds: number[] = [];
-          if (Array.isArray(oldQuestionIds) && oldQuestionIds.length > 0) {
+          if (oldQuestionIds.length > 0) {
             // Get the old question tags.
             const [oldTagRows] = await conn.query<any[]>(`
               SELECT DISTINCT eqtr.tag_id AS tagId
@@ -1175,7 +1187,7 @@ export class ExplorerService {
                 recommended = 1
                 AND eq.id IN (${oldQuestionIds.map(() => `UUID_TO_BIN(?)`).join(',')})
             `, oldQuestionIds);
-            this.logger.info({questionId, hash}, 'Unrecommended the %d / %d old questions.', rs.affectedRows, oldQuestions.length);
+            this.logger.info({questionId, hash}, 'Unrecommended the %d / %d old questions.', rs.affectedRows, oldQuestionIds.length);
           }
 
           // Recommended the new question.
@@ -1199,14 +1211,14 @@ export class ExplorerService {
               throw err;
             } else {
               const message = `Failed to recommended question.`;
-              this.logger.error({questionId, err}, message);
+              this.logger.error({questionId}, message);
               throw new ExplorerRecommendQuestionError(500, message, err);
             }
           }
         });
     }
 
-    async cancelRecommendQuestion(questionId: string): Promise<void> {
+    private async cancelRecommendQuestionInternal(questionId: string): Promise<void> {
         await withConnection(this.tidb, async (conn) => {
           const question = await this.getQuestionByIdOrError(questionId);
           await conn.query(`
@@ -1220,52 +1232,36 @@ export class ExplorerService {
               throw new ExplorerCancelRecommendQuestionError(err.statusCode, err.message, err.cause);
             } else {
               const message = `Failed to cancel recommended question.`;
-              this.logger.error({questionId, err}, message);
+              this.logger.error({questionId}, message);
               throw new ExplorerCancelRecommendQuestionError(500, message, err);
             }
           }
         });
     }
 
-    async refreshRecommendQuestions(): Promise<void> {
-        try {
-            // TODO: remove the hard code 1000.
-            const recommendQuestions = await this.getRecommendQuestionsByTag(1000);
-            const batchJobId = randomUUID();
-            const queue = async.queue<RecommendQuestion>((oldQuestion, callback) => {
-                this.refreshRecommendQuestion(oldQuestion, batchJobId).then(() => {
-                    callback();
-                }).catch((err: any) => {
-                    callback(err);
-                });
-            }, 3);
-
-            await queue.push(recommendQuestions);
-            await queue.drain();
-
-            this.logger.info("Refresh %d recommended questions done.", recommendQuestions.length);
-        } catch (err: any) {
-            const message = `Failed to refresh recommended questions.`;
-            this.logger.error({err}, message);
-        }
+    private async refreshRecommendQuestionsInternal(audit: {userId: number; requestId: string}): Promise<void> {
+        const recommendQuestions = await this.getRecommendQuestionsByTag(1000);
+        const batchJobId = randomUUID();
+        const queue = async.queue<RecommendQuestion>((oldQuestion, callback) => {
+            this.refreshRecommendQuestion(oldQuestion, batchJobId, audit).then(() => callback(), callback);
+        }, 3);
+        const results = await Promise.allSettled(recommendQuestions.map(question => queue.pushAsync(question)));
+        const failed = results.filter(result => result.status === 'rejected').length;
+        this.logger.info({event: 'explorer_privileged_batch', actor: `user:${audit.userId}`, requestId: audit.requestId,
+            batchJobId, total: results.length, failed, outcome: failed ? 'failed' : 'completed'});
+        if (failed) throw new Error('Some recommended questions could not be refreshed.');
     }
 
-    async refreshRecommendQuestion(oldQuestion: RecommendQuestion, batchJobID: string): Promise<void> {
+    private async refreshRecommendQuestion(oldQuestion: RecommendQuestion, batchJobId: string, audit: {userId: number; requestId: string}): Promise<void> {
+        const record = {event: 'explorer_privileged_refresh', actor: `user:${audit.userId}`, requestId: audit.requestId,
+            batchJobId, questionId: oldQuestion.questionId};
         try {
-            this.logger.info({ questionId: oldQuestion.questionId }, "Refresh recommended question: %s.", oldQuestion.title);
-            const newQuestion = await this.newQuestion(0, oldQuestion.title, true, true, true, batchJobID);
-
-            // Prepare question async.
-            if (newQuestion && !newQuestion.hitCache) {
-                try {
-                    await this.prepareQuestion(newQuestion);
-                } catch (err: any) {
-                    this.logger.error(err, `Failed to prepare question ${newQuestion.id}: ${err.message}`);
-                }
-            }
-        } catch (err: any) {
-            const message = `Failed to refresh recommended question: ${oldQuestion.title}`;
-            this.logger.error({questionId: oldQuestion.questionId, err}, message);
+            const newQuestion = await this.newQuestion(0, oldQuestion.title, true, true, true, batchJobId);
+            if (newQuestion && !newQuestion.hitCache) await this.prepareQuestion(newQuestion);
+            this.logger.info({...record, newQuestionId: newQuestion?.id, outcome: 'submitted'});
+        } catch (error) {
+            this.logger.error({...record, outcome: 'failed'});
+            throw error;
         }
     }
 
@@ -1283,33 +1279,50 @@ export class ExplorerService {
         });
     }
 
-    async cancelUserQuestionFeedback(userId: number, questionId: string, satisfied: boolean) {
-        const [rs] = await this.tidb.query<ResultSetHeader>(`
-            DELETE FROM explorer_question_feedbacks
-            WHERE question_id = UUID_TO_BIN(?) AND user_id = ? AND satisfied = ?
-            LIMIT 1
-        `, [questionId, userId, satisfied]);
-        if (rs.affectedRows !== 1) {
-            throw new APIError(500, 'Failed to cancel the question feedback.');
-        }
+    private async lockFeedbackQuestion(conn: Connection, userId: number, questionId: string) {
+        const [rows] = await conn.query<any[]>(`
+            SELECT 1 FROM explorer_questions q WHERE ${readableFeedbackQuestion} FOR UPDATE
+        `, [questionId, userId]);
+        if (!rows.length) throw new APIError(404, 'Question not found');
     }
 
-    async removeUserQuestionFeedbacks(conn: Connection, userId: number, questionId: string) {
-        await conn.query<ResultSetHeader>(`
-            DELETE FROM explorer_question_feedbacks
-            WHERE user_id = ? AND question_id = UUID_TO_BIN(?)
-        `, [userId, questionId]);
+    async cancelUserQuestionFeedback(userId: number, questionId: string, satisfied: boolean) {
+        await withTransaction(this.tidb, async conn => {
+            await this.lockFeedbackQuestion(conn, userId, questionId);
+            const [rs] = await conn.query<ResultSetHeader>(`
+                DELETE FROM explorer_question_feedbacks
+                WHERE question_id = UUID_TO_BIN(?) AND user_id = ? AND satisfied = ?
+                LIMIT 1
+            `, [questionId, userId, satisfied]);
+            if (rs.affectedRows !== 1) throw new APIError(500, 'Failed to cancel the question feedback.');
+        });
+    }
+
+    async replaceUserQuestionFeedback(userId: number, questionId: string, satisfied: boolean, feedbackContent: string) {
+        await withTransaction(this.tidb, async conn => {
+            await this.lockFeedbackQuestion(conn, userId, questionId);
+            await conn.query(`
+                DELETE FROM explorer_question_feedbacks
+                WHERE user_id = ? AND question_id = UUID_TO_BIN(?)
+            `, [userId, questionId]);
+            await this.addQuestionFeedback(conn, {
+                userId, questionId, satisfied, feedbackContent,
+                feedbackType: satisfied ? QuestionFeedbackType.AnswerSatisfied : QuestionFeedbackType.AnswerUnsatisfied,
+            });
+        });
     }
 
     async getUserQuestionFeedbacks(userId: number, questionId: string): Promise<QuestionFeedback[]> {
         const [rows] = await this.tidb.query<any[]>(`
-            SELECT
-                id, user_id AS userId, BIN_TO_UUID(question_id) AS questionId, satisfied, feedback_type AS feedbackType,
-                feedback_content AS feedbackContent, created_at AS createdAt
-            FROM explorer_question_feedbacks
-            WHERE user_id = ? AND question_id = UUID_TO_BIN(?)
-        `, [userId, questionId]);
-        return rows;
+            SELECT f.id, f.user_id AS userId, BIN_TO_UUID(f.question_id) AS questionId,
+                   f.satisfied, f.feedback_type AS feedbackType, f.feedback_content AS feedbackContent,
+                   f.created_at AS createdAt
+            FROM explorer_questions q
+            LEFT JOIN explorer_question_feedbacks f ON f.question_id = q.id AND f.user_id = ?
+            WHERE ${readableFeedbackQuestion}
+        `, [userId, questionId, userId]);
+        if (!rows.length) throw new APIError(404, 'Question not found');
+        return rows[0].id === null ? [] : rows;
     }
 
     async addQuestionFeedback(conn: Connection, feedback: Omit<QuestionFeedback, "id" | "createdAt">) {

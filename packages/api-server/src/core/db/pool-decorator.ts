@@ -1,5 +1,5 @@
 import {Connection, Pool} from "mysql2/promise";
-import {pino} from "pino";
+import pino from "pino";
 
 /**
  * Mysql2 pool decorator.
@@ -26,9 +26,13 @@ export function decoratePoolConnections(logger: pino.Logger, pool: Pool, { initi
         const internalConn = poolConn.connection as unknown as Connection;
 
         if (!internalConn[INITIALIZED]) {
-            logger.info({ initialSql }, "⏳ Initializing session variables for the connection.", )
-            for (const sql of initialSql) {
-                await poolConn.execute(sql);
+            logger.info("⏳ Initializing session variables for the connection.", )
+            try {
+                for (const sql of initialSql) await poolConn.execute(sql);
+            } catch (error) {
+                // A partially initialized session must never return to the pool.
+                poolConn.destroy();
+                throw error;
             }
             logger.info("✅ Finished to init session variables successfully.")
 
