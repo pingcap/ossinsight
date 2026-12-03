@@ -10,8 +10,8 @@ export function readOptions(args: string[]) {
     limit: {type: 'string', default: '250'}, apply: {type: 'boolean', default: false},
   }});
   const {table, database, before} = values;
-  if (table !== 'stats_api_requests' && table !== 'access_logs') {
-    throw new ConfigurationError('Select stats_api_requests or access_logs with --table.');
+  if (table !== 'stats_api_requests' && table !== 'access_logs' && table !== 'stats_query_summary') {
+    throw new ConfigurationError('Select stats_api_requests, stats_query_summary or access_logs with --table.');
   }
   if (!database || !/^[a-zA-Z0-9_]{1,64}$/.test(database)) {
     throw new ConfigurationError('Specify the expected schema with --database.');
@@ -42,9 +42,8 @@ export function maintenanceURL(value: string) {
 
 export async function prune(connection: Connection, options: ReturnType<typeof readOptions>) {
   const {table, database, before, limit, apply} = options;
-  const statistics = table === 'stats_api_requests';
-  const column = statistics ? 'finished_at' : 'requested_at';
-  const latest = statistics ? 'DATE_SUB(UTC_DATE(), INTERVAL 1 MONTH)' : 'UTC_DATE()';
+  const column = {stats_api_requests: 'finished_at', access_logs: 'requested_at', stats_query_summary: 'executed_at'}[table];
+  const latest = table === 'stats_api_requests' ? 'DATE_SUB(UTC_DATE(), INTERVAL 1 MONTH)' : 'UTC_DATE()';
   await connection.query("SET SESSION time_zone = '+00:00'");
   const [context] = await connection.query<RowDataPacket[]>(
     `SELECT DATABASE() AS db, CAST(? AS DATE) <= ${latest} AS allowed`, [before],
@@ -58,19 +57,18 @@ export async function prune(connection: Connection, options: ReturnType<typeof r
   );
   if (!indexes.length) throw new ConfigurationError('The leading timestamp index is missing or invisible.');
 
-  const range = statistics
-    ? 'FROM stats_api_requests WHERE finished_at < ? ORDER BY finished_at LIMIT ?'
-    : 'FROM access_logs WHERE requested_at < ? ORDER BY requested_at LIMIT ?';
+  const range = 'FROM ?? WHERE ?? < ? ORDER BY ?? LIMIT ?';
+  const parameters = [table, column, before, column, limit];
   if (!apply) {
     const [counts] = await connection.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS candidates FROM (SELECT 1 ${range}) AS batch`, [before, limit],
+      `SELECT COUNT(*) AS candidates FROM (SELECT 1 ${range}) AS batch`, parameters,
     );
     return {table, before, limit, mode: 'preview', candidates: Number(counts[0].candidates)};
   }
   await connection.query('SET SESSION innodb_lock_wait_timeout = 5');
   // One autocommit statement per invocation, including when timestamps are duplicated.
   await connection.query('SET SESSION autocommit = 1');
-  const [result] = await connection.query<ResultSetHeader>(`DELETE ${range}`, [before, limit]);
+  const [result] = await connection.query<ResultSetHeader>(`DELETE ${range}`, parameters);
   return {table, before, limit, mode: 'apply', deleted: result.affectedRows};
 }
 

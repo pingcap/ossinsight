@@ -24,7 +24,7 @@ WITH former_contributors AS (
     FROM github_events ge
     WHERE
         repo_id = 41986369
-        AND 'PushEvent'
+        AND type = 'PushEvent'
         AND action = ''
         AND created_at >= DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 2 MONTH), '%Y-%m-01')
         AND created_at < DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 1 MONTH), '%Y-%m-01')
@@ -37,7 +37,7 @@ SELECT
     lm.actor_login,
     lm.events AS 'last_month_events',
     COALESCE(l2m.events, 0) AS 'last_2nd_month_events',
-    COALESCE(lm.events - l2m.events, 0) AS changes, 
+    lm.events - COALESCE(l2m.events, 0) AS changes,
     lm.events / (SELECT COALESCE(SUM(events), 0) FROM code_contribution_last_month) AS proportion,
     CASE WHEN fc.actor_login IS NULL THEN true ELSE false END AS is_new_contributor
 FROM code_contribution_last_month lm

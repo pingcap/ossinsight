@@ -6,6 +6,8 @@ import { ScrollspySectionWrapper } from '@/components/Scrollspy/SectionWrapper';
 import { SectionHeading } from '@/components/ui/SectionHeading';
 import { useRemoteData } from '@/utils/useRemoteData';
 import { HLSelect, type SelectParamOption } from '@/components/ui/components/Selector/Select';
+import { DataQualityNotice } from '@/components/DataQualityNotice';
+import { getQueryDataQuality } from '@/lib/data-quality';
 import { ShowSQLInline } from '@/components/Analyze/ShowSQL';
 
 // --- Types ---
@@ -113,6 +115,11 @@ export function ContributorsSection() {
           </button>
         </div>
       </div>
+
+      {getQueryDataQuality(descriptor.key) === 'tainted' && (
+        <DataQualityNotice variant="inline" className="mb-3"
+          message="Contributor counts use events captured from GitHub’s incomplete public feed. Missing events can change the order and percentages shown here." />
+      )}
 
       {/* List */}
       <div className="relative min-h-[40vh] max-h-[80vh] overflow-y-auto">

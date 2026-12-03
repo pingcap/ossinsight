@@ -23,7 +23,7 @@ const root: FastifyPluginAsync = async (app, opts): Promise<void> => {
   app.get<{
     Querystring: IQueryString;
   }>('/', { schema }, async function (req, reply) {
-    const res = await app.githubService.searchUsers(req.query.keyword, UserType.ORG);
+    const res = await app.githubService.searchUsers(req.query.keyword, UserType.ORG, req.ip);
     reply.send(res);
   })
 }

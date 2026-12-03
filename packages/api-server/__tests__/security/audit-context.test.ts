@@ -1,6 +1,8 @@
 import Fastify from 'fastify';
 import {auditClientAddress, auditSitemap, withRequestAudit} from '../../../../apps/web/lib/server/request-audit';
 import {registerRequestAudit} from '../../src/utils/http/request-audit';
+import {options} from '../../src/app';
+import {errorHandler} from '../../src/utils/http/error-handler';
 import {canonicalAuditIP, requestAuditContext} from '@ossinsight/types';
 import {readFileSync} from 'fs';
 import {resolve} from 'path';
@@ -120,16 +122,28 @@ test('unknown query names and malformed resource segments cannot inject log cont
 
 test('API audits resolve catch-all queries and IDs without logging untrusted parameters', async () => {
   const events: any[] = [];
-  const app = Fastify({logger: {stream: {write: (line: string) => events.push(JSON.parse(line))}}});
+  const app = Fastify({...options, logger: {stream: {write: (line: string) => events.push(JSON.parse(line))}}});
   registerRequestAudit(app);
+  app.setErrorHandler(errorHandler);
   app.get('/q/*', async () => ({ok: true}));
   app.get('/collections/:id', async () => ({ok: true}));
+  app.get('/unavailable', async () => { throw new Error('example-dependency-detail'); });
   try {
     await app.inject({url: '/q/events-total?limit=12&token=private-token'});
     await app.inject({url: '/collections/42?password=private-password'});
+    const missing = await app.inject({url: '/unregistered-example?filter=unlisted-value'});
+    const failed = await app.inject({url: '/unavailable?filter=unlisted-value'});
+    expect(missing.statusCode).toBe(404);
+    expect(failed.statusCode).toBe(500);
     const audit = events.filter(event => event.event === 'api_request');
     expect(audit[0]).toMatchObject({resource: '/q/events-total', parameters: {limit: 12}, omittedParameterCount: 1});
     expect(audit[1]).toMatchObject({resource: '/collections/42', parameters: {}, omittedParameterCount: 1});
-    expect(JSON.stringify(audit)).not.toMatch(/private-token|private-password/);
+    expect(audit).toHaveLength(4);
+    expect(audit[2]).toMatchObject({requestId: missing.headers['x-request-id'], route: 'unmatched', statusCode: 404});
+    expect(audit[3]).toMatchObject({requestId: failed.headers['x-request-id'], route: '/unavailable', statusCode: 500});
+    const diagnostics = events.filter(event => event.event !== 'api_request');
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({event: 'request_failed', requestId: failed.headers['x-request-id'], statusCode: 500});
+    expect(JSON.stringify(events)).not.toMatch(/private-token|private-password|unregistered-example|unlisted-value|example-dependency-detail/);
   } finally { await app.close(); }
 });

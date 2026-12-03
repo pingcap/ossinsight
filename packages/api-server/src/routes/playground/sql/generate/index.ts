@@ -1,7 +1,7 @@
 import {buildPlaygroundContext} from "../../../../plugins/services/bot-service/playground-context";
 import {APIError} from "../../../../utils/error";
 import {FastifyPluginAsyncJsonSchemaToTs} from "@fastify/type-provider-json-schema-to-ts";
-import { GENERATE_SQL_LIMIT_HEADER, GENERATE_SQL_USED_HEADER, MAX_DAILY_GENERATE_SQL_LIMIT } from "./quota";
+import { GENERATE_SQL_LIMIT_HEADER, GENERATE_SQL_USED_HEADER } from "./quota";
 import { Auth0User } from "../../../../plugins/auth/auth0";
 
 export interface IBody {
@@ -46,12 +46,7 @@ const root: FastifyPluginAsyncJsonSchemaToTs = async (app): Promise<void> => {
 
     const context = buildPlaygroundContext(req.body.context, req.user as Auth0User);
 
-    // Get the limit and used.
-    let limit = app.config.PLAYGROUND_DAILY_QUESTIONS_LIMIT || MAX_DAILY_GENERATE_SQL_LIMIT;
-    if (await app.playgroundService.checkIfTrustedUser(userId)) {
-      // Give the trusted users more daily requests.
-      limit = MAX_DAILY_GENERATE_SQL_LIMIT;
-    }
+    const limit = await playgroundService.dailyQuestionLimit(userId, app.config.PLAYGROUND_DAILY_QUESTIONS_LIMIT);
 
     // Reserve atomically before any billable work. Both API aliases share this quota.
     reply.header(GENERATE_SQL_LIMIT_HEADER, limit);

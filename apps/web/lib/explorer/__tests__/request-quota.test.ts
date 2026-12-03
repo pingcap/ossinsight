@@ -3,7 +3,7 @@ import {checkExplorerQuota} from '../request-quota';
 import {explorerRateLimit} from '../../rate-limit';
 
 jest.mock('../../rate-limit', () => ({explorerRateLimit: {limit: jest.fn()}}));
-const limit = jest.mocked(explorerRateLimit.limit);
+const limit = jest.mocked(explorerRateLimit!.limit);
 const initialEnv = {...process.env};
 
 beforeEach(() => {
@@ -17,7 +17,7 @@ test('the Explorer budget only uses the canonical gateway address', async () => 
   const headers = new Headers({'x-gateway-client': '2001:db8:0::7', 'x-forwarded-for': '192.0.2.8'});
   limit.mockResolvedValue({success: true, limit: 3, remaining: 2, reset: Date.now(), pending: Promise.resolve()});
   expect(await checkExplorerQuota(headers)).toBeUndefined();
-  expect(limit).toHaveBeenCalledWith('2001:db8::7');
+  expect(limit).toHaveBeenCalledWith('2001:db8::/64');
 });
 
 test('a Vercel deployment uses its platform address for the quota', async () => {

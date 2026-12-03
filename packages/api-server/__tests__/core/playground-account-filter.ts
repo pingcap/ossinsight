@@ -1,4 +1,6 @@
 import Fastify from 'fastify';
+import {createHash} from 'node:crypto';
+import {serviceLogPrivacy} from '../../src/utils/log-privacy';
 import playground from '../../src/routes/q/playground';
 import {registerRequestAudit} from '../../src/utils/http/request-audit';
 import {createConnection, createPool} from 'mysql2/promise';
@@ -57,18 +59,33 @@ test('custom projections, joins and aggregates use visible rows in the selected 
       .toEqual([{login: 'visible'}]);
     expect(await run("SELECT '?' AS punctuation")).toEqual([{punctuation: '?'}]);
 
-    const app = Fastify();
+    const events: Array<Record<string, any>> = [];
+    const app = Fastify({logger: {redact: serviceLogPrivacy.redact, stream: {
+      write: (line: string) => {events.push(JSON.parse(line));},
+    }}});
     try {
-      app.decorate('authenticate', async () => {});
+      app.decorate('authenticate', async request => {request.securityActor = 'auth0:github|7';});
       app.decorate('sqlRunner', runner);
       registerRequestAudit(app);
       await app.register(playground, {prefix: '/q/playground'});
+      const statement = "WITH activity AS (SELECT actor_id FROM github_events WHERE org_login != 'fixture-private-marker') " +
+        'SELECT COUNT(*) AS total FROM activity';
       const response = await app.inject({method: 'POST', url: '/q/playground',
-        payload: {type: 'repo', id: '42', sql: 'SELECT COUNT(*) AS total FROM github_events'}});
+        payload: {type: 'repo', id: '42', sql: statement}});
       expect(response.statusCode).toBe(200);
       expect(response.headers['cache-control']).toBe('no-store');
       expect(response.json().data).toEqual([{total: 1}]);
       expect(response.body).not.toMatch(/withdrawn|ossinsight_visible_/i);
+      const audit = events.filter(record => record.event === 'playground_sql');
+      expect(audit.map(record => record.outcome)).toEqual(['started', 'completed']);
+      for (const record of audit) {
+        expect(record).toMatchObject({
+          requestId: response.headers['x-request-id'], actor: 'auth0:github|7', scopeType: 'repo', scopeId: '42',
+          statementSha256: createHash('sha256').update(statement).digest('hex'), tables: ['github_events'],
+        });
+      }
+      expect(audit[1]).toMatchObject({rowCount: 1, durationMs: expect.any(Number)});
+      expect(JSON.stringify(audit)).not.toMatch(/fixture-private-marker|WITH activity|withdrawn|renamed-fixture/i);
     } finally {
       await app.close();
     }

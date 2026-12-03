@@ -16,6 +16,7 @@
     "trending-repos"
   ],
   "tainted": [
+    "analyze-commits-time-distribution",
     "analyze-event-trends",
     "analyze-issue-creators-company",
     "analyze-issue-creators-map",
@@ -24,6 +25,7 @@
     "analyze-issue-opened-and-closed",
     "analyze-loc-per-month",
     "analyze-people-activities-contribution-rank",
+    "analyze-people-code-contribution-rank",
     "analyze-people-code-pr-contribution-rank",
     "analyze-people-code-review-comments-contribution-rank",
     "analyze-people-code-review-prs-contribution-rank",

@@ -14,5 +14,10 @@ export { isGitHubOwner, isGitHubLogin, isGitHubRepository, isCollectionSlug } fr
 
 export { secureDatabaseURL } from './database-url';
 export { requestAuditContext, canonicalAuditIP } from './request-audit';
+export { quotaAddress } from './quota-address';
 
 export {accountSuppression, parseSuppressedAccounts, SuppressedAccount} from './account-suppression';
+
+export {namedQueryCacheInput} from './named-query-cache';
+
+export {serviceLogPrivacy} from './log-privacy';

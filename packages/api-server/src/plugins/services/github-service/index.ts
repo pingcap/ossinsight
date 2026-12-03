@@ -1,4 +1,5 @@
 import {APIError} from '../../../utils/error';
+import {consumeGithubSearchQuota} from '../../../utils/public-quota';
 import {accountSuppression, parseSuppressedAccounts} from '@ossinsight/types';
 import fp from "fastify-plugin";
 import "./index";
@@ -45,13 +46,16 @@ export default fp(async (app) => {
     log as Logger,
     app.octokitExecutor,
     app.cacheBuilder,
-    app.config.CONFIGS_PATH
+    app.config.CONFIGS_PATH,
+    identity => consumeGithubSearchQuota(app.redis, identity,
+      app.config.GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE, app.config.GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE)
   ));
 }, {
   name: '@ossinsight/github-service',
   dependencies: [
     '@ossinsight/octokit-executor',
     '@ossinsight/cache-builder',
+    '@ossinsight/redis',
   ]
 });
 
@@ -113,7 +117,8 @@ export class GithubService {
     readonly logger: Logger,
     readonly octokitExecutor: OctokitExecutor,
     readonly cacheBuilder: CacheBuilder,
-    readonly configsPath: string
+    readonly configsPath: string,
+    private readonly admitSearch: (identity: string) => Promise<void>,
   ) {
     const recommendRepos1File = path.join(this.configsPath, 'search/recommend/repos/list-1.json');
     this.DEFAULT_RECOMMEND_REPO_LIST_1 = this.loadRecommendReposFromFile(recommendRepos1File);
@@ -171,10 +176,10 @@ export class GithubService {
     return publicGithubProfile(data);
   }
 
-  private buildPublicCache(key: string, hours: number, sanitize: (data: any) => any) {
+  private buildPublicCache(key: string, hours: number, sanitize: (data: any) => any, writes: 'shared' | 'request' = 'shared') {
     // A new namespace excludes historical credential fragments and privileged
     // responses. Project both fresh results and cache hits to the public DTO.
-    const cache = this.cacheBuilder.build(CacheProviderTypes.NORMAL_TABLE, `gh:public:v2:${key}`, hours);
+    const cache = this.cacheBuilder.build(CacheProviderTypes.NORMAL_TABLE, `gh:public:v2:${key}`, hours, false, false, writes);
     return {load: async (loader: () => Promise<CachedData<any>>) => publicGithubResponse(
       await cache.load(async () => publicGithubResponse(await loader(), sanitize)), sanitize
     )};
@@ -265,7 +270,7 @@ export class GithubService {
     });
   }
 
-  async searchRepos(keyword: string) {
+  async searchRepos(keyword: string, identity = 'unknown') {
     keyword = normalizeGithubSearchTerm(keyword);
     if ([RECOMMEND_REPO_LIST_1_KEYWORD, RECOMMEND_REPO_LIST_2_KEYWORD].includes(keyword)) {
       return this.getRecommendRepos(keyword);
@@ -279,10 +284,11 @@ export class GithubService {
         Number.isSafeInteger(node.id) && node.id > 0 && typeof node.fullName === 'string' && !this.suppression.isSuppressedRepoName(node.fullName)).slice(0, 10).map(node => ({
         id: node.id, fullName: node.fullName, visibility: 'PUBLIC',
         defaultBranchRef: typeof node.defaultBranchRef?.name === 'string' ? {name: node.defaultBranchRef.name} : null,
-      }))
+      })), 'request'
     );
 
     return cache.load(async () => {
+      await this.admitSearch(identity);
       const variables = {
         q: `"${keyword}" in:name is:public`
       };
@@ -293,7 +299,7 @@ export class GithubService {
     });
   }
 
-  async searchUsers(keyword: string, type: UserType) {
+  async searchUsers(keyword: string, type: UserType, identity = 'unknown') {
     keyword = normalizeGithubSearchTerm(keyword);
     // By default, select from GitHub stars:
     // https://stars.github.com/profiles/?contributionType=OPEN_SOURCE_PROJECT
@@ -318,10 +324,11 @@ export class GithubService {
     const cache = this.buildPublicCache(
       cacheKey, this.SEARCH_NODES_CACHE_HOURS,
       data => (Array.isArray(data) ? data : []).filter(node => Number.isSafeInteger(node?.id) && node.id > 0 &&
-        typeof node.login === 'string' && this.visibleUser(node)).slice(0, 10).map(node => ({id: node.id, login: node.login}))
+        typeof node.login === 'string' && this.visibleUser(node)).slice(0, 10).map(node => ({id: node.id, login: node.login})), 'request'
     );
 
     return cache.load(async () => {
+      await this.admitSearch(identity);
       const variables = {
         q: `"${keyword}" in:login,name type:${type === UserType.ORG ? 'org' : 'user'}`,
       };

@@ -28,17 +28,21 @@ function text(value) {
   return Buffer.from(value, 'utf8').toString('hex');
 }
 
+export function isRepositoryName(name) {
+  if (typeof name !== 'string' || name.trim() !== name) return false;
+  const [owner, repo, extra] = name.split('/');
+  return extra === undefined && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) &&
+    Boolean(repo) && /^[A-Za-z0-9_.-]{1,100}$/.test(repo) && repo !== '.' && repo !== '..';
+}
+
 export function validateCollection(collection, expectedId) {
   if (id(collection.id) !== id(expectedId)) throw new Error('Collection ID does not match its filename');
   if (typeof collection.name !== 'string' || !collection.name.length || collection.name.length > 200 || /[\x00-\x1f\x7f]/.test(collection.name)) {
     throw new Error('Invalid collection name');
   }
-  if (!Array.isArray(collection.items) || collection.items.length > 10000 || collection.items.some(name => {
-    if (typeof name !== 'string') return true;
-    const [owner, repo, extra] = name.split('/');
-    return extra !== undefined || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) ||
-      !repo || !/^[A-Za-z0-9_.-]{1,100}$/.test(repo) || repo === '.' || repo === '..';
-  })) throw new Error('Invalid repository list');
+  if (!Array.isArray(collection.items) || collection.items.length > 10000 || !collection.items.every(isRepositoryName)) {
+    throw new Error('Invalid repository list');
+  }
 }
 
 export function collectionStore(db) {
