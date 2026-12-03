@@ -5,6 +5,8 @@ import ShareButtons from '@/components/ShareButtons';
 import { Metadata } from 'next';
 import UserAnalyzeContent from './content';
 
+export const dynamic = 'force-dynamic';
+
 export default async function Page ({ params }: { params: Promise<{ login: string }> }) {
   const { login } = await params;
   const data = await fetchOwnerInfo(login);

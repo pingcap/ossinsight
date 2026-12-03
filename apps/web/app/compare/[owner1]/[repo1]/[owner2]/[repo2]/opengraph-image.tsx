@@ -1,4 +1,4 @@
-import { OG_IMAGE_HEADERS } from '@/lib/og-image';
+import {noStoreHeaders} from '@/lib/data-cache';
 import { OG_IMAGE_SIZE, OG_GRADIENT_STYLE } from '@/lib/og-image';
 import { getRepoByName } from '@/lib/server/internal-api';
 import { notFound } from 'next/navigation';
@@ -126,6 +126,6 @@ export default async function Image({ params }: { params: Promise<{ owner1: stri
         </div>
       </div>
     ),
-    { ...size, headers: OG_IMAGE_HEADERS },
+    { ...size, headers: noStoreHeaders },
   );
 }

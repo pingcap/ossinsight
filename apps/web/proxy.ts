@@ -7,7 +7,7 @@ import {quotaAddress} from '@ossinsight/types';
 import {analyticsPage, pageAuditRecord, writePageAudit} from './lib/server/page-audit';
 import {auditClientAddress} from './lib/server/request-audit';
 import { budgetFailure, publicBudgetKind, publicClientIdentity, isPublicBudgetPath, type PublicBudgetKind } from './lib/request-policy';
-import { suppressedRequestKind } from './lib/suppressed-profiles';
+import { isAccountLookupPath, suppressedRequestKind } from './lib/suppressed-profiles';
 import { ARCHIVED_ENDPOINT_MESSAGE, archivedRouteKind, isArchiveMode, isArchiveOnlyPath } from './lib/site-mode';
 
 const limiters = new Map<string, Ratelimit>();
@@ -31,17 +31,6 @@ function limiter(kind: PublicBudgetKind) {
   return value;
 }
 
-const REMOVED_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Page not available</title></head><body style="margin:0;background:#1a1a1b;color:#e9eaee;font:16px/1.6 system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center"><main><h1 style="font-size:22px;margin:0 0 8px">This page is not available</h1><p style="margin:0;color:#a0a0a8">The page you are looking for has been removed.</p></main></body></html>`;
-
-function suppressedResponse(kind: 'page' | 'data') {
-  // 410 tells search engines the page is gone for good, so they drop it quickly.
-  const headers = {...noStoreHeaders, 'X-Robots-Tag': 'noindex'};
-  if (kind === 'page') {
-    return new NextResponse(REMOVED_PAGE, {status: 410, headers: {...headers, 'Content-Type': 'text/html; charset=utf-8'}});
-  }
-  return NextResponse.json({message: 'Not found.'}, {status: 404, headers});
-}
-
 // Only static labels enter policy logs. A removal decision must never publish
 // the removed account, a resource identifier, a query value or an unknown path.
 const dataRouteFamilies = ['/collections/api', '/trending/ai/api', '/api/avatar', '/api/explorer',
@@ -62,7 +51,7 @@ function policyRequestContext(request: NextRequest) {
   return {route: policyAuditRoute(request.nextUrl.pathname), method, ...auditClientAddress(request.headers)};
 }
 
-function auditPolicyDecision(request: NextRequest, decision: 'account_removal' | 'archive_gone' | 'archive_redirect' | 'archive_only_rewrite',
+function auditPolicyDecision(request: NextRequest, decision: 'account_removal' | 'archive_gone' | 'archive_redirect' | 'archive_only_rewrite' | 'unmatched_account_page',
   kind: 'page' | 'data', statusCode?: number) {
   console.info(JSON.stringify({
     event: 'web_policy_decision', requestId: crypto.randomUUID(), decision, kind,
@@ -81,14 +70,6 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL(sources[0], request.url), {status: 307, headers: noStoreHeaders});
     }
     return new NextResponse(null, {status: 404, headers: noStoreHeaders});
-  }
-
-  // Accounts whose owners asked to be removed are answered here, before any page renders or any query runs.
-  const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
-  if (suppressed) {
-    const response = suppressedResponse(suppressed);
-    auditPolicyDecision(request, 'account_removal', suppressed, response.status);
-    return response;
   }
 
   const archive = isArchiveMode();
@@ -115,6 +96,17 @@ export async function proxy(request: NextRequest) {
     }
   }
 
+  // Lookups enforce removal before returning records. Give them the same quota,
+  // cache, request audit and not-found handling as an absent account.
+  const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
+  if (suppressed === 'data' && !isAccountLookupPath(request.nextUrl.pathname)) {
+    const response = NextResponse.json({message: 'Not found.'}, {
+      status: 404, headers: {...noStoreHeaders, 'X-Robots-Tag': 'noindex'},
+    });
+    auditPolicyDecision(request, 'account_removal', suppressed, response.status);
+    return response;
+  }
+
   const development = process.env.NODE_ENV === 'development';
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
   const csp = contentSecurityPolicy(nonce, development);
@@ -124,7 +116,10 @@ export async function proxy(request: NextRequest) {
   headers.set('Content-Security-Policy', csp);
   // Rewrite live archive-only pages to a missing route for a real 404. Its
   // renderer needs the same trusted request headers as a regular page.
-  const rewrite = !archive && isArchiveOnlyPath(request.nextUrl.pathname);
+  const archiveOnly = !archive && isArchiveOnlyPath(request.nextUrl.pathname);
+  // Unregistered account subpaths have no verified lookup handler.
+  const missingAccountPage = /^\/(?:analyze-user|analyze|compare)\/[^/]+/.test(request.nextUrl.pathname) && !analyticsPage(request.nextUrl.pathname);
+  const rewrite = archiveOnly || missingAccountPage;
   const options = {request: {headers}};
   const next = rewrite
     ? NextResponse.rewrite(new URL('/_archive-only-page', request.url), options)
@@ -134,7 +129,7 @@ export async function proxy(request: NextRequest) {
   if (rewrite) {
     next.headers.set('Cache-Control', 'private, no-store');
     // Next renders the final HTTP status after this rewrite.
-    auditPolicyDecision(request, 'archive_only_rewrite', 'page');
+    auditPolicyDecision(request, archiveOnly ? 'archive_only_rewrite' : 'unmatched_account_page', 'page');
     return next;
   }
   // The archive queries nothing, so it needs no request quota (and no Redis).
