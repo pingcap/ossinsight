@@ -11,6 +11,7 @@
  * Usage:
  *   node scripts/verify-collection.mjs
  *   node scripts/verify-collection.mjs --fix-suggestions
+ *   git diff --name-only -z BASE HEAD -- configs/collections | node scripts/verify-collection.mjs --changed-files
  *
  * Env:
  *   GITHUB_ACCESS_TOKENS  comma-separated GitHub tokens (optional, avoids rate limits)
@@ -75,7 +76,11 @@ if (errors.length) {
 }
 
 // Phase 2: GitHub existence checks (batched with small delay to avoid rate limits)
-const allRepos = [...new Set(configs.flatMap(c => c.items))];
+const changedFiles = process.argv.includes('--changed-files')
+  ? new Set(readFileSync(0, 'utf8').split('\0'))
+  : null;
+const checkedConfigs = changedFiles ? configs.filter(c => changedFiles.has('configs/collections/' + c.file)) : configs;
+const allRepos = [...new Set(checkedConfigs.flatMap(c => c.items))];
 console.log(`Checking ${allRepos.length} unique repos against GitHub API...\n`);
 
 let checked = 0;
@@ -116,5 +121,5 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`✅ All ${configs.length} collections passed verification.`);
+console.log(`✅ Validated ${configs.length} collection configs and checked repository references in ${checkedConfigs.length}.`);
 process.exit(0);

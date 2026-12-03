@@ -71,7 +71,7 @@ test('rate limits, permission errors and server failures never count as verified
   }
 });
 
-test('the CLI validates the entire configuration before issuing its first request', t => {
+function cliFixture(t, entries) {
   const root = mkdtempSync(join(tmpdir(), 'collection-verify-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const scripts = join(root, 'scripts');
@@ -80,10 +80,28 @@ test('the CLI validates the entire configuration before issuing its first reques
     cpSync(new URL('../' + name, import.meta.url), join(scripts, name));
   }
   mkdirSync(join(root, 'configs', 'collections'), { recursive: true });
-  writeFileSync(join(root, 'configs', 'collections', 'fixture.yml'),
-    'id: 1\nname: example\nitems:\n  - group/valid\n  - invalid\n');
-  const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,globalThis.fetch=()=>process.exit(42)',
-    join(scripts, 'verify-collection.mjs')], { encoding: 'utf8', env: {} });
+  entries.forEach(([file, items], index) => writeFileSync(join(root, 'configs', 'collections', file),
+    `id: ${index + 1}\nname: example\nitems:\n` + items.map(name => '  - ' + name + '\n').join('')));
+  return (stub, args = [], input = '') => spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(stub), join(scripts, 'verify-collection.mjs'), ...args,
+  ], { input, encoding: 'utf8', env: {} });
+}
+
+test('the CLI validates the entire configuration before issuing its first request', t => {
+  const run = cliFixture(t, [['edited.yml', ['group/valid']], ['existing.yml', ['invalid']]]);
+  const result = run('globalThis.fetch=()=>process.exit(42)', ['--changed-files'], 'configs/collections/edited.yml\0');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /invalid repo name format/);
+});
+
+test('change runs check edited files and full runs check every reference', t => {
+  const run = cliFixture(t, [['one.yml', ['group/one']], ['two.yml', ['group/two']]]);
+  const stub = 'globalThis.fetch = async url => {console.log("LOOKUP", url); return new Response()}';
+  const changed = run(stub, ['--changed-files'], 'configs/collections/two.yml\0configs/collections/deleted.yml\0');
+  assert.equal(changed.status, 0);
+  assert.match(changed.stdout, /LOOKUP https:\/\/api\.github\.com\/repos\/group\/two/);
+  assert.doesNotMatch(changed.stdout, /LOOKUP .*\/group\/one/);
+  const full = run(stub);
+  assert.equal(full.status, 0);
+  assert.equal(full.stdout.match(/LOOKUP /g)?.length, 2);
 });
