@@ -106,6 +106,16 @@ Export this setting in the process manager environment before starting the API;
 the server options are read before the application loads its `.env` file.
 The production start command passes `--options` to apply this trust policy.
 
+Public GitHub repository, user and organization searches read existing shared
+results and keep new results in the short-lived, bounded request cache. Before a
+cache miss calls GitHub, Redis limits these three routes together to five misses
+per source IP per minute and 20 across the deployment. Set
+`GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE` and `GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE`
+to tune those limits. Cache hits and curated suggestions use no upstream search
+budget. A rejected miss returns HTTP 429 with a retry interval. A quota service
+failure returns HTTP 503. Review historical shared cache rows separately under
+the deployment's retention policy.
+
 CORS configuration now lists exact origins. Public consumers receive no credentialed
 access. Localhost is enabled only in development. For a trusted preview, explicitly
 set its exact origin in `CORS_PRIVATE_ORIGINS`; broad hosting-provider patterns are
