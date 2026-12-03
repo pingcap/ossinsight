@@ -22,16 +22,21 @@ export function validatePlaygroundQueryTimeout(value: number): number {
 }
 
 export function getPlaygroundQueryTimeout(): number {
-    const legacy = getEnv(/^PLAYGROUND_SESSION_(.+)$/).filter(([key]) => key.toLowerCase() === 'max_execution_time');
-    const raw = process.env.PLAYGROUND_QUERY_SQL_TIMEOUT ?? legacy[0]?.[1];
+    const legacy = getEnv(/^PLAYGROUND_SESSION_(.*)$/);
+    if (legacy.some(([key]) => key.toLowerCase() !== 'max_execution_time')) {
+        throw new Error('Unsupported Playground session setting. Use PLAYGROUND_QUERY_SQL_TIMEOUT for the statement deadline.');
+    }
+    const configured = process.env.PLAYGROUND_QUERY_SQL_TIMEOUT;
+    if (configured === undefined && new Set(legacy.map(([, value]) => value)).size > 1) {
+        throw new Error('Conflicting legacy Playground statement timeouts. Set PLAYGROUND_QUERY_SQL_TIMEOUT.');
+    }
+    const raw = configured ?? legacy[0]?.[1];
     if (raw !== undefined && !/^[1-9]\d*$/.test(raw)) throw new Error('Invalid playground statement timeout.');
     return validatePlaygroundQueryTimeout(raw === undefined ? DEFAULT_PLAYGROUND_QUERY_TIMEOUT : Number(raw));
 }
 
-export function getPlaygroundSessionLimits() {
-    // The executor owns max_execution_time; optional session settings cannot
-    // disable its mandatory bounded server/client deadline.
-    return getEnv(/^PLAYGROUND_SESSION_(.+)$/).filter(([key]) => key.toLowerCase() !== 'max_execution_time').map(
-        ([key, value]) => `SET SESSION ${key} = ${value};`
-    );
+/** @deprecated The executor applies the bounded timeout directly. */
+export function getPlaygroundSessionLimits(): string[] {
+    getPlaygroundQueryTimeout();
+    return [];
 }
