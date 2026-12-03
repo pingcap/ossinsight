@@ -37,7 +37,7 @@ test('v1 filters upstream rows and counts while suppression applies before a tar
   const app = Fastify();
   app.setErrorHandler(errorHandler);
   registerRequestAudit(app);
-  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 100, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000} as any);
+  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 100, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60} as any);
   app.decorate('redis', {eval: jest.fn(async () => [1, 60000])} as any);
   const repository = jest.fn(async (_sql: string, [name]: string[]) => {
     const row = name === 'example/project' ? {repoId: 1, repoName: name, owner_id: 41, owner_login: 'example'}

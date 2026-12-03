@@ -32,8 +32,11 @@ export function consumePublicQuota(redis: Pick<Redis, 'eval'>, identity: string,
   return consumeQuota(redis, 'public-query-quota', quotaAddress(identity), maximum, 3_600_000);
 }
 
-export function consumeDataServiceQuota(redis: Pick<Redis, 'eval'>, maximum: number) {
-  return consumeQuota(redis, 'public-data-service-minute', 'all', maximum, 60_000);
+export async function consumeDataServiceQuota(redis: Pick<Redis, 'eval'>, identity: string, sharedLimit: number, clientLimit: number) {
+  // Reserve capacity for a second client whenever the upstream budget allows it.
+  const perClient = Math.min(clientLimit, Math.max(1, Math.floor(sharedLimit / 2)));
+  await consumeQuota(redis, 'public-data-service-client-minute', quotaAddress(identity), perClient, 60_000);
+  return consumeQuota(redis, 'public-data-service-minute', 'all', sharedLimit, 60_000);
 }
 
 export async function consumeGithubSearchQuota(redis: Pick<Redis, 'eval'>, identity: string, clientLimit: number, sharedLimit: number) {

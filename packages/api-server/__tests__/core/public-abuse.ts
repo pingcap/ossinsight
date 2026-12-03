@@ -133,7 +133,7 @@ test('a repository transfer is checked before the public Data Service sees the n
     app.setErrorHandler(errorHandler);
     await app.register(mysqlPlugin, {promise: true, uri: getTestDatabase().url(), connectionLimit: 2});
     app.decorate('repoService', new RepoService(app.mysql));
-    app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 10, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 20} as any);
+    app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 10, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 20, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60} as any);
     app.decorate('redis', {eval: async () => [1, 60000]} as any);
     app.decorate('tidbDataService', {request: upstream} as any);
     await app.register(async scope => proxyGet(scope, {}, {}), {prefix: '/v1/repos/:owner/:repo/issue_creators'});
@@ -149,11 +149,11 @@ test('a repository transfer is checked before the public Data Service sees the n
   }
 });
 
-test('public Data Service routes share one minute allowance across replicas after per-client admission', async () => {
+test.each([1, 10])('public Data Service shares its upstream budget after client admission at hourly limit %i', async hourlyLimit => {
   const connection = {host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: randomUUID()};
   const firstRedis = new Redis(connection), secondRedis = new Redis(connection);
   const upstream = jest.fn(async () => ({status: 200, headers: {'X-Ratelimit-Remaining-Minute': '99'}, data: {ok: true}}));
-  const config = {PUBLIC_API_HOURLY_RATE_LIMIT: 1, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 2};
+  const config = {PUBLIC_API_HOURLY_RATE_LIMIT: hourlyLimit, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 2, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60};
   async function replica(redis: Redis) {
     const app = Fastify();
     app.setErrorHandler(errorHandler);
@@ -175,8 +175,9 @@ test('public Data Service routes share one minute allowance across replicas afte
     expect(admitted.statusCode).toBe(200);
     expect(admitted.headers['x-ratelimit-limit-minute']).toBe('2');
     expect(admitted.headers['x-ratelimit-remaining-minute']).toBe('1');
-    const hourly = await second.inject({url: pull, remoteAddress: '192.0.2.1'});
-    expect(hourly.statusCode).toBe(429);
+    const sameClient = await second.inject({url: pull, remoteAddress: '192.0.2.1'});
+    expect(sameClient.statusCode).toBe(429);
+    expect(upstream).toHaveBeenCalledTimes(1);
     const last = await Promise.all([
       first.inject({url: issue, remoteAddress: '192.0.2.2'}),
       second.inject({url: pull, remoteAddress: '192.0.2.3'}),

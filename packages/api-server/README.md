@@ -112,7 +112,11 @@ The production start command passes `--options` to apply this trust policy.
 Registered public API routes share a second Redis quota before forwarding a request
 to TiDB Cloud Data Service. All replicas and clients together can forward up to
 1,000 requests per minute. Set `PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE` to a lower
-positive limit if needed. The proxy returns `X-RateLimit-Limit-Minute` and
+positive limit if needed. Each client network can reserve up to 60 requests per
+minute. Set `PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE` to tune this limit.
+A client can use at most half the configured shared allowance, rounded down with
+a minimum of one request. An over-limit client receives HTTP 429 before it
+spends another shared reservation. The proxy returns `X-RateLimit-Limit-Minute` and
 `X-RateLimit-Remaining-Minute`. A full shared quota returns HTTP 429 and
 `Retry-After`. If Redis is unavailable the proxy returns HTTP 503. Locally
 handled data-quality notices do not spend an upstream reservation.
