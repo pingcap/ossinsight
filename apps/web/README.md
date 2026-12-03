@@ -88,6 +88,8 @@ projections can also expose collections. The boundary overrides all three cache
 headers on successes and errors. Server-side result caches remain behind the
 fresh visibility check; public repository image caching is unaffected.
 
+Live analytics pages return a generated `X-Request-Id` after admission. On a self-hosted Node server, `web_page_response` records the final HTTP status, elapsed time, trusted source and reviewed resource, including cacheable pages served by Next. On Vercel, `web_page_admitted` records the middleware decision. Use the deployment’s request logs to check delivery status and cache outcome. Keep upstream CDN access logs for requests served entirely outside Next.
+
 Web documents receive a fresh CSP nonce from Proxy. The renderer, JSON-LD and
 analytics scripts use that nonce; production scripts cannot use arbitrary inline
 JavaScript or eval. The root layout reads request headers, so HTML uses dynamic
