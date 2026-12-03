@@ -58,9 +58,6 @@ export async function proxy(request: NextRequest) {
       home.search = '';
       return NextResponse.redirect(home, 302);
     }
-  } else if (isArchiveOnlyPath(request.nextUrl.pathname)) {
-    // The page streams, so notFound() inside it would still answer 200; send the request to no route instead.
-    return NextResponse.rewrite(new URL('/_archive-only-page', request.url));
   }
 
   const development = process.env.NODE_ENV === 'development';
@@ -70,9 +67,19 @@ export async function proxy(request: NextRequest) {
   // Replace caller-supplied security metadata before the renderer sees it.
   headers.set('x-nonce', nonce);
   headers.set('Content-Security-Policy', csp);
-  const next = NextResponse.next({request: {headers}});
+  // Rewrite live archive-only pages to a missing route for a real 404. Its
+  // renderer needs the same trusted request headers as a regular page.
+  const rewrite = !archive && isArchiveOnlyPath(request.nextUrl.pathname);
+  const options = {request: {headers}};
+  const next = rewrite
+    ? NextResponse.rewrite(new URL('/_archive-only-page', request.url), options)
+    : NextResponse.next(options);
   next.headers.set('Content-Security-Policy', csp);
   if (!development) next.headers.set('Strict-Transport-Security', 'max-age=31536000');
+  if (rewrite) {
+    next.headers.set('Cache-Control', 'private, no-store');
+    return next;
+  }
   // The archive queries nothing, so it needs no request quota (and no Redis).
   if (request.method === 'OPTIONS' || development || archive || !isPublicBudgetPath(request.nextUrl.pathname)) return next;
   const requestId = crypto.randomUUID();
