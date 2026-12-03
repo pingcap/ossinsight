@@ -8,7 +8,7 @@ import {QueryRunner} from '../../src/core/runner/query/QueryRunner';
 import {QueryLoader} from '../../src/core/runner/query/QueryLoader';
 import {getRealClientIP} from '../../src/utils/http/forwared';
 import {errorHandler} from '../../src/utils/http/error-handler';
-import {publicDataServiceTarget} from '../../src/utils/endpoint';
+import {proxyGet, publicDataServiceTarget} from '../../src/utils/endpoint';
 import {getPublicApiDataQuality} from '../../src/utils/data-quality';
 import fallback from '../../src/routes/v1';
 
@@ -122,4 +122,20 @@ test('unexpected failures never disclose internal SQL, credentials or causes', a
     expect(response.json().message).toBe('Internal Server Error');
     expect(response.body).not.toMatch(/password|private_table/);
   } finally { await app.close(); }
+});
+
+test('an unavailable shared quota store prevents a Data Service request', async () => {
+  const app = Fastify();
+  app.setErrorHandler(errorHandler);
+  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 600, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000} as any);
+  app.decorate('redis', {eval: jest.fn().mockRejectedValue(new Error('fixture unavailable'))} as any);
+  const upstream = jest.fn();
+  app.decorate('tidbDataService', {request: upstream} as any);
+  await app.register(async scope => proxyGet(scope, {}, {}), {prefix: '/v1/repos/:owner/:repo/issue_creators'});
+  try {
+    const response = await app.inject('/v1/repos/example/project/issue_creators');
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(upstream).not.toHaveBeenCalled();
+  } finally {await app.close();}
 });

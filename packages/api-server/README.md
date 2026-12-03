@@ -109,6 +109,14 @@ Export this setting in the process manager environment before starting the API;
 the server options are read before the application loads its `.env` file.
 The production start command passes `--options` to apply this trust policy.
 
+Registered public API routes share a second Redis quota before forwarding a request
+to TiDB Cloud Data Service. All replicas and clients together can forward up to
+1,000 requests per minute. Set `PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE` to a lower
+positive limit if needed. The proxy returns `X-RateLimit-Limit-Minute` and
+`X-RateLimit-Remaining-Minute`. A full shared quota returns HTTP 429 and
+`Retry-After`. If Redis is unavailable the proxy returns HTTP 503. Locally
+handled data-quality notices do not spend an upstream reservation.
+
 Public GitHub repository, user and organization searches read existing shared
 results and keep new results in the short-lived, bounded request cache. Before a
 cache miss calls GitHub, Redis limits these three routes together to five misses

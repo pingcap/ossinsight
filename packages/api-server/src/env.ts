@@ -111,6 +111,7 @@ export const APIServerEnvSchema = {
       maximum: 100000,
       default: 600
     },
+    PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 1000, default: 1000},
     GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 5},
     GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 20}
   },
