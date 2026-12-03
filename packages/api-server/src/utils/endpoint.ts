@@ -3,6 +3,7 @@ import {APIError} from "./error";
 import {FastifyInstance} from "fastify";
 import {responseHeaders} from './response-headers';
 import {
+  EVENT_COVERAGE_WARNING,
   STAR_DATA_INCIDENT_MARKER,
   STAR_DATA_UNAVAILABLE_MARKER,
   getPublicApiDataQuality,
@@ -118,7 +119,7 @@ export function proxyGet(
         reply
           .code(res.status)
           .headers(responseHeaders(res.headers))
-          .header('Warning', '199 - "degraded data: event-derived counts are lower bounds"')
+          .header('Warning', EVENT_COVERAGE_WARNING)
           .serializer((payload: unknown) => JSON.stringify(payload))
           .send(body);
         return;

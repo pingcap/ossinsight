@@ -1,5 +1,6 @@
 import {FastifyPluginAsync} from "fastify";
 import {DateTime} from 'luxon';
+import {EVENT_COVERAGE_WARNING} from '../../utils/data-quality';
 
 const schema = {
   querystring: {
@@ -29,6 +30,10 @@ const queryHandler: FastifyPluginAsync = async (app, opts): Promise<void> => {
     app.statsService.addQueryStatsRecord(queryName, sql, requestedAt, refresh).catch((err) => {
       app.log.info(err, `Failed to add query stats record for ${queryName}.`);
     });
+
+    if (res.data_quality?.status === 'degraded') {
+      reply.header('Warning', EVENT_COVERAGE_WARNING);
+    }
 
     // Add expires header if result was cached.
     if (res.expiresAt) {

@@ -1,4 +1,5 @@
 import {withRequestAudit} from '@/lib/server/route-audit';
+import { eventCoverageHeaders } from '@/lib/data-quality';
 import { NextRequest } from 'next/server';
 import { APIError, DegradedDataError } from '@/lib/data-service';
 import { getQueryName, runQuery } from '@/lib/data-service/routes';
@@ -28,6 +29,7 @@ async function handleGET(req: NextRequest, reqCtx: { params: Promise<Params> }) 
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        ...eventCoverageHeaders(result.data_quality),
         ...cors,
       },
     });
