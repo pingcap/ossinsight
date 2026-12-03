@@ -163,21 +163,21 @@ test('subscription changes respect the stored repository owner and preserve exis
         for (const action of ['subscribe', 'unsubscribe'] as const) {
           const response = await change(repo.name, action);
           expect(response.status).toBe(404);
-          missing.set(action, (await response.json()).message);
+          missing.set(action, await response.text());
         }
         await connection.execute(
           'INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org,is_deleted) VALUES(?,?,?,?,0,?)',
           [repo.id, repo.name, repo.ownerId, repo.login, Number(Boolean(repo.deleted))]);
         const subscribe = await change(repo.name, 'subscribe');
         expect(subscribe.status).toBe(404);
-        expect((await subscribe.json()).message).toBe(missing.get('subscribe'));
+        expect(await subscribe.text()).toBe(missing.get('subscribe'));
         const rows = () => connection.execute('SELECT subscribed FROM sys_subscribed_repos WHERE user_id=? AND repo_id=?',
           [user.insertId, repo.id]).then(([result]) => result);
         expect(await rows()).toEqual([]);
         await connection.execute('INSERT INTO sys_subscribed_repos(user_id,repo_id) VALUES(?,?)', [user.insertId, repo.id]);
         const unsubscribe = await change(repo.name, 'unsubscribe');
         expect(unsubscribe.status).toBe(404);
-        expect((await unsubscribe.json()).message).toBe(missing.get('unsubscribe'));
+        expect(await unsubscribe.text()).toBe(missing.get('unsubscribe'));
         expect(await rows()).toEqual([{subscribed: 1}]);
       }
 
