@@ -58,3 +58,25 @@ test('pipeline audit events retain their service in structured and formatted log
     expect(format(line)).toContain('service: "pipeline"');
   }
 });
+
+test('the pipeline connection check keeps the driver code without logging SQL or account details', async () => {
+  const {transport, ...options} = require('../../../pipeline/src/logger');
+  const {checkTiDBIfConnected} = require('../../../pipeline/src/utils/db');
+  const lines: string[] = [];
+  const logger = pino(options, {write: line => { lines.push(line); }});
+  const error = Object.assign(new Error('local-fixture-account@local-fixture-host'), {
+    code: 'ER_ACCESS_DENIED_ERROR',
+    sqlMessage: 'local-fixture-account',
+    sql: 'local-fixture-query',
+  });
+  const pool = {query: jest.fn().mockRejectedValue(error)};
+  await expect(checkTiDBIfConnected(logger.child({job: 'startup'}), pool, 'tidb')).resolves.toBe(false);
+  expect(lines).toHaveLength(1);
+  expect(JSON.parse(lines[0])).toMatchObject({
+    service: 'pipeline', job: 'startup',
+    err: {code: 'ER_ACCESS_DENIED_ERROR', message: 'ER_ACCESS_DENIED_ERROR'},
+  });
+  const target = transport.targets.find((entry: {target: string}) => entry.target === 'pino-pretty');
+  const format = require('pino-pretty').prettyFactory({...target.options, colorize: false});
+  expect(lines[0] + format(lines[0])).not.toContain('local-fixture');
+});

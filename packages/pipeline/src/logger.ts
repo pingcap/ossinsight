@@ -1,6 +1,8 @@
+import {serviceLogPrivacy} from '@ossinsight/types';
 import type {LoggerOptions} from 'pino';
 
 const opts: LoggerOptions = {
+  ...serviceLogPrivacy,
   base: {
     service: 'pipeline'
   },
