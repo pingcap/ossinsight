@@ -22,7 +22,7 @@ const root: FastifyPluginAsync = async (app, opts): Promise<void> => {
   app.get<{
     Params: IParams;
   }>('/', { schema }, async function (req, reply) {
-    const res = await app.githubService.getUserByUsername(req.params.username);
+    const res = await app.githubService.getUserByUsername(req.params.username, req.ip);
     reply.send(res);
   })
 }

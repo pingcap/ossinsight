@@ -18,6 +18,7 @@ import CacheBuilder from '../../src/core/cache/CacheBuilder';
 import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
 import {GithubService, UserType} from '../../src/plugins/services/github-service';
 import {proxyGet} from '../../src/utils/endpoint';
+import {APIError} from '../../src/utils/error';
 import {errorHandler} from '../../src/utils/http/error-handler';
 import rateLimit from '../../src/plugins/rate-limit';
 import {consumeGithubSearchQuota} from '../../src/utils/public-quota';
@@ -32,7 +33,7 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
   const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix});
   const executor = {graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()}))};
   const makeService = () => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
-    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3));
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis);
   const first = makeService(), second = makeService();
   const sharedKey = prefix + ':gh:public:v2:gh:search_repos:existing';
   const sharedWrite = jest.spyOn(NormalTableCacheProvider.prototype, 'set');
@@ -58,6 +59,42 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
   } finally {
     sharedWrite.mockRestore();
     await redis.quit();
+  }
+});
+
+test('API replicas share short-lived entity misses and one upstream allowance with search', async () => {
+  const prefix = randomUUID();
+  const settings = {host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix};
+  const firstRedis = new Redis(settings), secondRedis = new Redis(settings);
+  const executor = {
+    request: jest.fn(async () => ({data: {id: 2, login: 'member'}, finishedAt: DateTime.now()})),
+    graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()})),
+  };
+  const make = (redis: Redis) => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis);
+  const first = make(firstRedis), second = make(secondRedis);
+  try {
+    executor.request.mockRejectedValueOnce(new APIError(404, 'GitHub resource not found.'));
+    await expect(first.getRepoByName('Example', 'missing', '192.0.2.1')).rejects.toMatchObject({statusCode: 404});
+    await expect(second.getRepoByName('example', 'Missing', '192.0.2.2')).rejects.toMatchObject({statusCode: 404});
+    const keys = await firstRedis.keys(prefix + '*:github-missing:*');
+    expect(keys).toHaveLength(1);
+    const key = keys[0].slice(prefix.length);
+    const ttl = await secondRedis.ttl(key);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(60);
+    expect(await secondRedis.get(key)).toBe('1');
+    expect(executor.request).toHaveBeenCalledTimes(1);
+    await second.searchUsers('member', UserType.USER, '192.0.2.2');
+    await first.getUserByID(2, '192.0.2.1');
+    await first.getUserByID(2, '192.0.2.1');
+    await expect(second.getOrganizationByID(3, '192.0.2.3')).rejects.toMatchObject({statusCode: 429});
+    expect(executor.request).toHaveBeenCalledTimes(2);
+    expect(executor.graphql).toHaveBeenCalledTimes(1);
+    const [rows] = await pool.query('SELECT cache_key FROM cache WHERE cache_key LIKE ?', [prefix + ':%']);
+    expect(rows).toEqual([]);
+  } finally {
+    await Promise.all([firstRedis.quit(), secondRedis.quit()]);
   }
 });
 
