@@ -5,6 +5,7 @@ import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
 import {quotaAddress} from '@ossinsight/types';
 import {analyticsPage, pageAuditRecord, writePageAudit} from './lib/server/page-audit';
+import {auditClientAddress} from './lib/server/request-audit';
 import { budgetFailure, publicBudgetKind, publicClientIdentity, isPublicBudgetPath, type PublicBudgetKind } from './lib/request-policy';
 import { suppressedRequestKind } from './lib/suppressed-profiles';
 import { ARCHIVED_ENDPOINT_MESSAGE, archivedRouteKind, isArchiveMode, isArchiveOnlyPath } from './lib/site-mode';
@@ -41,12 +42,31 @@ function suppressedResponse(kind: 'page' | 'data') {
   return NextResponse.json({message: 'Not found.'}, {status: 404, headers});
 }
 
-function auditPolicyDecision(method: string, decision: 'account_removal' | 'archive_gone' | 'archive_redirect' | 'archive_only_rewrite',
+// Only static labels enter policy logs. A removal decision must never publish
+// the removed account, a resource identifier, a query value or an unknown path.
+const dataRouteFamilies = ['/collections/api', '/trending/ai/api', '/api/avatar', '/api/explorer',
+  '/api/q', '/api/queries', '/gh/user', '/gh/users', '/gh/repo', '/gh/repos', '/gh/repositories',
+  '/gh/organizations', '/api', '/q', '/gh'];
+const fixedRoutes = new Set(['/explore', '/privacy', '/llms.txt', '/llms-full.txt', '/sitemap.xml']);
+
+function policyAuditRoute(path: string) {
+  const page = analyticsPage(path);
+  if (page) return page.route;
+  if (fixedRoutes.has(path)) return path;
+  const family = dataRouteFamilies.find(prefix => path === prefix || path.startsWith(prefix + '/'));
+  return family ? family + '/*' : 'other';
+}
+
+function policyRequestContext(request: NextRequest) {
+  const method = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(request.method) ? request.method : 'other';
+  return {route: policyAuditRoute(request.nextUrl.pathname), method, ...auditClientAddress(request.headers)};
+}
+
+function auditPolicyDecision(request: NextRequest, decision: 'account_removal' | 'archive_gone' | 'archive_redirect' | 'archive_only_rewrite',
   kind: 'page' | 'data', statusCode?: number) {
   console.info(JSON.stringify({
     event: 'web_policy_decision', requestId: crypto.randomUUID(), decision, kind,
-    method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method) ? method : 'other',
-    statusCode,
+    ...policyRequestContext(request), statusCode,
   }));
 }
 
@@ -67,7 +87,7 @@ export async function proxy(request: NextRequest) {
   const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
   if (suppressed) {
     const response = suppressedResponse(suppressed);
-    auditPolicyDecision(request.method, 'account_removal', suppressed, response.status);
+    auditPolicyDecision(request, 'account_removal', suppressed, response.status);
     return response;
   }
 
@@ -82,7 +102,7 @@ export async function proxy(request: NextRequest) {
           'X-Robots-Tag': 'noindex',
         },
       });
-      auditPolicyDecision(request.method, 'archive_gone', archived, response.status);
+      auditPolicyDecision(request, 'archive_gone', archived, response.status);
       return response;
     }
     if (archived === 'page') {
@@ -90,7 +110,7 @@ export async function proxy(request: NextRequest) {
       home.pathname = '/';
       home.search = '';
       const response = NextResponse.redirect(home, 302);
-      auditPolicyDecision(request.method, 'archive_redirect', archived, response.status);
+      auditPolicyDecision(request, 'archive_redirect', archived, response.status);
       return response;
     }
   }
@@ -114,7 +134,7 @@ export async function proxy(request: NextRequest) {
   if (rewrite) {
     next.headers.set('Cache-Control', 'private, no-store');
     // Next renders the final HTTP status after this rewrite.
-    auditPolicyDecision(request.method, 'archive_only_rewrite', 'page');
+    auditPolicyDecision(request, 'archive_only_rewrite', 'page');
     return next;
   }
   // The archive queries nothing, so it needs no request quota (and no Redis).
@@ -138,7 +158,7 @@ export async function proxy(request: NextRequest) {
     const result = await limiter(kind).limit(quotaAddress(identity));
     const failure = budgetFailure(result);
     if (failure) {
-      console.warn(JSON.stringify({event: 'public_request_denied', requestId, kind, status: failure.status}));
+      console.warn(JSON.stringify({event: 'public_request_denied', requestId, kind, status: failure.status, ...policyRequestContext(request)}));
       return NextResponse.json({message: failure.message, requestId}, {
         status: failure.status,
         headers: {...noStoreHeaders, 'Retry-After': String(failure.retryAfter)},
@@ -148,7 +168,7 @@ export async function proxy(request: NextRequest) {
     next.headers.set('X-RateLimit-Remaining', String(result.remaining));
     return admit();
   } catch {
-    console.error(JSON.stringify({event: 'public_request_quota_unavailable', requestId}));
+    console.error(JSON.stringify({event: 'public_request_quota_unavailable', requestId, status: 503, ...policyRequestContext(request)}));
     return NextResponse.json({message: 'Request quota temporarily unavailable.', requestId}, {
       status: 503, headers: {...noStoreHeaders, 'Retry-After': '5'},
     });
