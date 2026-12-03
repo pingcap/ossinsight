@@ -85,7 +85,10 @@ SQL Playground uses a 30,000 ms default server statement limit and client timeou
 `PLAYGROUND_QUERY_SQL_TIMEOUT` accepts an integer from 1 to 60,000 milliseconds;
 invalid or zero values prevent startup. The legacy
 `PLAYGROUND_SESSION_max_execution_time` is accepted when the new setting is absent,
-with the same bounds. Other `PLAYGROUND_SESSION_*` values cannot disable the limit.
+with the same bounds and a case-insensitive variable suffix. Conflicting legacy
+aliases require an explicit timeout. Other `PLAYGROUND_SESSION_*` settings stop
+API startup. Before upgrading, remove those variables from the API deployment and
+move any required database defaults to the database administrator’s configuration.
 Explorer workers keep their bounded `EXPLORER_QUERY_SQL_TIMEOUT` setting. Smaller
 per-query timeouts apply to the server and client, including shadow connections;
 timed-out client connections are destroyed. TiDB enforces server deadlines with
