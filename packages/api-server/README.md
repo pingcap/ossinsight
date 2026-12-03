@@ -225,6 +225,16 @@ action and outcome. Background refresh items retain the same actor/request
 context and a batch ID; partial failures are recorded as failures. Tag audit
 records contain bounded numeric tag IDs, never question text or raw exceptions.
 
+The trusted Explorer recommendation refresh admits one batch across API replicas
+sharing Redis. An accepted request returns HTTP 200 with its batch ID and
+`started`. Concurrent requests receive 409. For one hour after completion or
+partial failure, retries return the previous batch ID and outcome. Each batch
+selects at most 20 published titles and prepares one at a time. Each attempt
+spends one shared credit, including failed attempts. Interactive SQL jobs are
+scheduled ahead of waiting refresh jobs in both queues. A crashed API process
+stops renewing its reservation, which expires after one hour. An unavailable
+budget prevents new work. Already dispatched work may finish independently.
+
 ### Runtime dependency maintenance
 
 The API and pipeline use Fastify 5. Socket.IO attaches directly to the HTTP server

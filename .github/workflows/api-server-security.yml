@@ -130,11 +130,11 @@ jobs:
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
       - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs
-      - name: Verify Explorer cache and recommendation identities
+      - name: Verify Explorer cache, recommendation identities and refresh budget
         env:
           NODE_OPTIONS: --experimental-vm-modules
         working-directory: packages/api-server
-        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts
+        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts __tests__/core/explorer-refresh-budget.ts
       - name: Verify TiDB execution and database grants
         env:
           NODE_OPTIONS: --experimental-vm-modules
