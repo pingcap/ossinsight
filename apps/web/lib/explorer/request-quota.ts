@@ -9,7 +9,9 @@ export async function checkExplorerQuota(headers: Headers): Promise<Response | u
       return unavailable();
     }
     const {explorerRateLimit} = await import('../rate-limit');
-    const result = await explorerRateLimit.limit(quotaAddress(sourceIP));
+    const result = explorerRateLimit
+      ? await explorerRateLimit.limit(quotaAddress(sourceIP))
+      : {success: false, remaining: 0, reset: Date.now() + 60_000};
     const failure = budgetFailure(result);
     if (!failure) return;
     return Response.json({error: failure.status === 429 ? 'Too many requests. Please try again later.' : failure.message}, {
