@@ -2,6 +2,7 @@ import {accountSuppression, parseSuppressedAccounts} from '@ossinsight/types';
 import {APIError} from "./error";
 import {FastifyInstance} from "fastify";
 import {responseHeaders} from './response-headers';
+import {getRealClientIP} from './http/forwared';
 import {consumeDataServiceQuota} from './public-quota';
 import {
   EVENT_COVERAGE_WARNING,
@@ -102,7 +103,8 @@ export function proxyGet(
       const limit = app.config.PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE;
       reply.header('X-RateLimit-Limit-Minute', limit);
       try {
-        const budget = await consumeDataServiceQuota(app.redis, limit);
+        const budget = await consumeDataServiceQuota(app.redis, getRealClientIP(req), limit,
+          app.config.PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE);
         reply.header('X-RateLimit-Remaining-Minute', budget.remaining);
       } catch (error) {
         reply.header('Cache-Control', 'no-store');

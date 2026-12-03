@@ -127,7 +127,7 @@ test('unexpected failures never disclose internal SQL, credentials or causes', a
 test('an unavailable shared quota store prevents a Data Service request', async () => {
   const app = Fastify();
   app.setErrorHandler(errorHandler);
-  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 600, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000} as any);
+  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 600, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60} as any);
   app.decorate('redis', {eval: jest.fn().mockRejectedValue(new Error('fixture unavailable'))} as any);
   const upstream = jest.fn();
   app.decorate('tidbDataService', {request: upstream} as any);
