@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import {safeError} from "./utils/safe-error";
 import {initSnapshotStarsCommand} from "@commands/repos/snapshot-stars";
 import {initSyncReposInBatchCommand} from "@commands/repos/sync-in-batch";
 import {initSyncUsersInBatchCommand} from "@commands/users/sync-in-batch";
@@ -30,6 +31,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  logger.error(err);
+  logger.error(safeError(err), "Sync command failed.");
   process.exit(1);
 });

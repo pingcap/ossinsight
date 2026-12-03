@@ -1,7 +1,9 @@
 import {contentSecurityPolicy} from './lib/content-security';
+import {isGitHubDataPath, noStoreHeaders} from './lib/data-cache';
 import { NextResponse, type NextRequest } from 'next/server';
 import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
+import {quotaAddress} from '@ossinsight/types';
 import { budgetFailure, publicBudgetKind, publicClientIdentity, isPublicBudgetPath, type PublicBudgetKind } from './lib/request-policy';
 import { suppressedRequestKind } from './lib/suppressed-profiles';
 import { ARCHIVED_ENDPOINT_MESSAGE, archivedRouteKind, isArchiveMode, isArchiveOnlyPath } from './lib/site-mode';
@@ -31,36 +33,65 @@ const REMOVED_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 
 function suppressedResponse(kind: 'page' | 'data') {
   // 410 tells search engines the page is gone for good, so they drop it quickly.
-  const headers = {'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex'};
+  const headers = {...noStoreHeaders, 'X-Robots-Tag': 'noindex'};
   if (kind === 'page') {
     return new NextResponse(REMOVED_PAGE, {status: 410, headers: {...headers, 'Content-Type': 'text/html; charset=utf-8'}});
   }
   return NextResponse.json({message: 'Not found.'}, {status: 404, headers});
 }
 
+function auditPolicyDecision(method: string, decision: 'account_removal' | 'archive_gone' | 'archive_redirect' | 'archive_only_rewrite',
+  kind: 'page' | 'data', statusCode?: number) {
+  console.info(JSON.stringify({
+    event: 'web_policy_decision', requestId: crypto.randomUUID(), decision, kind,
+    method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method) ? method : 'other',
+    statusCode,
+  }));
+}
+
+// Older Explore pages used Next Image for these seven bundled assets.
+const legacyArtwork = new Set(['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']
+  .map(name => '/img/explore/' + name + '.png'));
+
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === '/_next/image') {
+    const sources = request.nextUrl.searchParams.getAll('url');
+    if (sources.length === 1 && legacyArtwork.has(sources[0]) && ['GET', 'HEAD'].includes(request.method)) {
+      return NextResponse.redirect(new URL(sources[0], request.url), {status: 307, headers: noStoreHeaders});
+    }
+    return new NextResponse(null, {status: 404, headers: noStoreHeaders});
+  }
+
   // Accounts whose owners asked to be removed are answered here, before any page renders or any query runs.
   const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
-  if (suppressed) return suppressedResponse(suppressed);
+  if (suppressed) {
+    const response = suppressedResponse(suppressed);
+    auditPolicyDecision(request.method, 'account_removal', suppressed, response.status);
+    return response;
+  }
 
   const archive = isArchiveMode();
   if (archive) {
     const archived = archivedRouteKind(request.nextUrl.pathname);
     if (archived === 'data') {
-      return NextResponse.json({message: ARCHIVED_ENDPOINT_MESSAGE}, {
+      const response = NextResponse.json({message: ARCHIVED_ENDPOINT_MESSAGE}, {
         status: 410,
-        headers: {'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': 'noindex'},
+        headers: {
+          ...(isGitHubDataPath(request.nextUrl.pathname) ? noStoreHeaders : {'Cache-Control': 'public, max-age=3600'}),
+          'X-Robots-Tag': 'noindex',
+        },
       });
+      auditPolicyDecision(request.method, 'archive_gone', archived, response.status);
+      return response;
     }
     if (archived === 'page') {
       const home = request.nextUrl.clone();
       home.pathname = '/';
       home.search = '';
-      return NextResponse.redirect(home, 302);
+      const response = NextResponse.redirect(home, 302);
+      auditPolicyDecision(request.method, 'archive_redirect', archived, response.status);
+      return response;
     }
-  } else if (isArchiveOnlyPath(request.nextUrl.pathname)) {
-    // The page streams, so notFound() inside it would still answer 200; send the request to no route instead.
-    return NextResponse.rewrite(new URL('/_archive-only-page', request.url));
   }
 
   const development = process.env.NODE_ENV === 'development';
@@ -70,22 +101,34 @@ export async function proxy(request: NextRequest) {
   // Replace caller-supplied security metadata before the renderer sees it.
   headers.set('x-nonce', nonce);
   headers.set('Content-Security-Policy', csp);
-  const next = NextResponse.next({request: {headers}});
+  // Rewrite live archive-only pages to a missing route for a real 404. Its
+  // renderer needs the same trusted request headers as a regular page.
+  const rewrite = !archive && isArchiveOnlyPath(request.nextUrl.pathname);
+  const options = {request: {headers}};
+  const next = rewrite
+    ? NextResponse.rewrite(new URL('/_archive-only-page', request.url), options)
+    : NextResponse.next(options);
   next.headers.set('Content-Security-Policy', csp);
   if (!development) next.headers.set('Strict-Transport-Security', 'max-age=31536000');
+  if (rewrite) {
+    next.headers.set('Cache-Control', 'private, no-store');
+    // Next renders the final HTTP status after this rewrite.
+    auditPolicyDecision(request.method, 'archive_only_rewrite', 'page');
+    return next;
+  }
   // The archive queries nothing, so it needs no request quota (and no Redis).
   if (request.method === 'OPTIONS' || development || archive || !isPublicBudgetPath(request.nextUrl.pathname)) return next;
   const requestId = crypto.randomUUID();
   try {
     const kind = publicBudgetKind(request.nextUrl.pathname);
     const identity = publicClientIdentity(request.headers, process.env.VERCEL === '1');
-    const result = await limiter(kind).limit(identity);
+    const result = await limiter(kind).limit(quotaAddress(identity));
     const failure = budgetFailure(result);
     if (failure) {
       console.warn(JSON.stringify({event: 'public_request_denied', requestId, kind, status: failure.status}));
       return NextResponse.json({message: failure.message, requestId}, {
         status: failure.status,
-        headers: {'Retry-After': String(failure.retryAfter), 'Cache-Control': 'no-store'},
+        headers: {...noStoreHeaders, 'Retry-After': String(failure.retryAfter)},
       });
     }
     const response = next;
@@ -95,7 +138,7 @@ export async function proxy(request: NextRequest) {
   } catch {
     console.error(JSON.stringify({event: 'public_request_quota_unavailable', requestId}));
     return NextResponse.json({message: 'Request quota temporarily unavailable.', requestId}, {
-      status: 503, headers: {'Retry-After': '5', 'Cache-Control': 'no-store'},
+      status: 503, headers: {...noStoreHeaders, 'Retry-After': '5'},
     });
   }
 }
@@ -103,5 +146,5 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // Docs/blog are rewritten to the separate docs deployment. Static assets do
   // not render a document; all other web routes receive a fresh nonce.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|blog(?:/|$)|docs(?:/|$)|blog-assets(?:/|$)).*)'],
+  matcher: ['/_next/image', '/((?!_next/static|_next/image|favicon.ico|blog(?:/|$)|docs(?:/|$)|blog-assets(?:/|$)).*)'],
 };

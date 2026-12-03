@@ -1,5 +1,6 @@
 import fp from "fastify-plugin";
 import fastifyRateLimit from '@fastify/rate-limit';
+import {quotaAddress} from '@ossinsight/types';
 import {getRealClientIP} from "../utils/http/forwared";
 import {APIError} from '../utils/error';
 import {consumePublicQuota} from '../utils/public-quota';
@@ -34,7 +35,7 @@ export default fp(async (app) => {
   await app.register(fastifyRateLimit, {
     global: false,
     redis: app.redis,
-    keyGenerator: getRealClientIP,
+    keyGenerator: req => quotaAddress(getRealClientIP(req)),
     // default show all the response headers when rate limit is not reached
     addHeadersOnExceeding: {
       'x-ratelimit-limit': true,

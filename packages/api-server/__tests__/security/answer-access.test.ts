@@ -94,3 +94,30 @@ describe('answer polling', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+test('Playground audits policy rejection and database failure without recording SQL or driver messages', async () => {
+  const events: Array<Record<string, unknown>> = [];
+  const app = Fastify({logger: {stream: {write: (line: string) => {events.push(JSON.parse(line));}}}});
+  const run = jest.fn().mockRejectedValue(new Error('fixture-private-driver-message'));
+  app.decorate('authenticate', async request => {request.securityActor = 'user:42';});
+  app.decorate('sqlRunner', {run});
+  await app.register(playground);
+  try {
+    const query = (sql: string) => app.inject({method: 'POST', url: '/', payload: {type: 'user', id: '42', sql}});
+    await query('   ');
+    expect(run).not.toHaveBeenCalled();
+    const failed = await query("SELECT 'fixture-private-value' FROM github_users");
+    expect(failed.statusCode).toBe(500);
+    expect(run).toHaveBeenCalledTimes(1);
+    const audit = events.filter(record => record.event === 'playground_sql');
+    expect(audit.map(record => record.outcome)).toEqual(['rejected', 'started', 'failed']);
+    expect(audit[0]).toMatchObject({scopeType: 'user', scopeId: '42', actor: 'user:42', durationMs: expect.any(Number)});
+    expect(audit[0]).not.toHaveProperty('tables');
+    expect(audit[1].requestId).toBe(audit[2].requestId);
+    expect(audit[2]).toMatchObject({tables: ['github_users'], durationMs: expect.any(Number)});
+    expect(audit[2]).not.toHaveProperty('rowCount');
+    expect(JSON.stringify(audit)).not.toMatch(/fixture-private|SELECT /);
+  } finally {
+    await app.close();
+  }
+});

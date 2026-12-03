@@ -1,3 +1,7 @@
+/// <reference lib="dom" />
+import * as webConnection from '../../../../apps/web/lib/data-service/connection';
+import * as webDB from '../../../../apps/web/lib/data-service/query';
+import {readPrefetched, resultKey} from '../../../../apps/web/lib/data-service/executor/result-cache';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createPool, Pool} from 'mysql2/promise';
 import pino from 'pino';
@@ -62,5 +66,49 @@ test('managed prefetch persists shared rows that a fresh request process can rea
     await delay(25);
   }
   expect((await api.query<any[]>('budget-fixture', {id: 8})).data).toEqual(result.data);
+  // Read the prefetch worker's actual v3 key and stored JSON through the web adapter.
+  const originalDB = process.env.OSSINSIGHT_DATABASE;
+  process.env.OSSINSIGHT_DATABASE = getTestDatabase().database;
+  const lookup = jest.spyOn(webDB, 'executeRows').mockImplementation(async (sql, args) => {
+    if (!Array.isArray(args)) throw new Error('Expected positional cache key.');
+    const [rows]: any = await pool.query(sql, args);
+    return {rows, types: {}, statement: sql};
+  });
+  try {
+    const config = {public: true, cacheHours: 1, onlyFromCache: true,
+      params: [{name: 'id', type: 'integer' as const, default: 1, replaces: '${id}'}]};
+    const template = 'SELECT @@SESSION.max_execution_time AS budget, ${id} AS id';
+    const key = await resultKey('budget-fixture', config, template, {id: 8});
+    expect((await readPrefetched(key, config)).data).toEqual(result.data);
+    const cold = await resultKey('budget-fixture', config, template, {id: 9});
+    await expect(readPrefetched(cold, config)).rejects.toMatchObject({statusCode: 503});
+    expect(lookup.mock.calls.every(([sql]) => sql.includes('FROM cached_table_cache'))).toBe(true);
+  } finally {
+    lookup.mockRestore();
+    if (originalDB === undefined) delete process.env.OSSINSIGHT_DATABASE; else process.env.OSSINSIGHT_DATABASE = originalDB;
+  }
+
   await expect(api.query('budget-fixture', {id: 9})).rejects.toBeInstanceOf(NeedPreFetchError);
+});
+
+
+test('the web query and its readback run with the verified 30-second TiDB session limit', async () => {
+  const conn = await pool.getConnection();
+  const sdk = webConnection.createTiDBConnection();
+  jest.spyOn(sdk, 'execute').mockImplementation(async statement => {
+    const [rows] = await conn.query(statement);
+    return {rows: Array.isArray(rows) ? rows as Record<string, any>[] : [], statement, types: {budget: 'INT'},
+      rowCount: null, rowsAffected: null, lastInsertId: null};
+  });
+  const factory = jest.spyOn(webConnection, 'createTiDBConnection').mockReturnValue(sdk);
+  try {
+    await conn.query('SET SESSION max_execution_time = 0');
+    const result = await webDB.executeRows('SELECT @@SESSION.max_execution_time AS budget');
+    expect(Number(result.rows[0].budget)).toBe(30000);
+    expect(factory).toHaveBeenCalledTimes(1);
+  } finally {
+    factory.mockRestore();
+    await conn.query('SET SESSION max_execution_time = 0');
+    conn.release();
+  }
 });

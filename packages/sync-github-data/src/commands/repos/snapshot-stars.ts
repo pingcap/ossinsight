@@ -3,7 +3,8 @@ import {AppConfig} from "@env";
 import {processInBatch} from "@libs/concurrent";
 import {GitHubHelper} from "@libs/github/helper";
 import {createOctokitPool} from "@libs/github/octokit";
-import {PrismaClient} from "@prisma/client";
+import {Prisma, PrismaClient} from "@prisma/client";
+import {safeError} from "../../utils/safe-error";
 import {createSecurePrismaClient, secureDatabaseUrl} from "@libs/db/prisma";
 import {Command, InvalidArgumentError} from "commander";
 import {DateTime} from "luxon";
@@ -16,18 +17,6 @@ export const SNAPSHOT_SOURCE_GITHUB_GRAPHQL = 'github_graphql';
 // hundred points out of 5,000/hour/token.
 export const DEFAULT_SNAPSHOT_BATCH_SIZE = 10;
 export const MAX_SNAPSHOT_BATCH_SIZE = 100;
-
-// The full set of repos that appear in any active (non-deleted) collection.
-// Prefer github_repos.repo_name (kept fresh by the other sync commands) over
-// the collection_items copy, which can go stale after a repo rename.
-const COLLECTION_REPOS_SQL = `
-    SELECT DISTINCT ci.repo_id                           AS repoId,
-                    COALESCE(gr.repo_name, ci.repo_name) AS repoName
-    FROM collection_items ci
-             JOIN collections c ON c.id = ci.collection_id AND c.deleted_at IS NULL
-             LEFT JOIN github_repos gr ON gr.repo_id = ci.repo_id AND gr.is_deleted = 0
-    WHERE ci.deleted_at IS NULL
-`;
 
 export interface Options {
   dryRun: boolean;
@@ -77,10 +66,11 @@ without a DATABASE_URL. For example: --repos=41986369:pingcap/tidb,vuejs/core`
       try {
         await snapshotStars(config, logger, options);
       } catch (err) {
-        logger.error(err, `⭐ Failed to snapshot stargazer counts.`);
+        const diagnostic = safeError(err);
+        logger.error(diagnostic, `⭐ Failed to snapshot stargazer counts.`);
         // The pino transport worker can lose logs when the process exits right
         // after a synchronous failure, so mirror the fatal error on stderr.
-        console.error('Failed to snapshot stargazer counts:', err);
+        console.error('Failed to snapshot stargazer counts:', diagnostic);
         process.exitCode = 1;
       }
     });
@@ -117,7 +107,21 @@ export function parseReposArg(reposArg: string): TargetRepo[] {
 }
 
 async function loadCollectionRepos(prisma: PrismaClient): Promise<TargetRepo[]> {
-  const rows = await prisma.$queryRawUnsafe<Array<{repoId: number | bigint, repoName: string}>>(COLLECTION_REPOS_SQL);
+  // Some installations soft-delete collections, while the base schema only
+  // soft-deletes memberships. Preserve the collection filter when supported.
+  const columns = await prisma.$queryRaw<Array<{present: number}>>`
+    SELECT 1 AS present FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'collections' AND column_name = 'deleted_at'
+    LIMIT 1
+  `;
+  const activeCollection = columns.length ? Prisma.sql`AND c.deleted_at IS NULL` : Prisma.empty;
+  const rows = await prisma.$queryRaw<Array<{repoId: number | bigint, repoName: string}>>`
+    SELECT DISTINCT ci.repo_id AS repoId, COALESCE(gr.repo_name, ci.repo_name) AS repoName
+    FROM collection_items ci
+    JOIN collections c ON c.id = ci.collection_id ${activeCollection}
+    LEFT JOIN github_repos gr ON gr.repo_id = ci.repo_id AND gr.is_deleted = 0
+    WHERE ci.deleted_at IS NULL
+  `;
 
   // A repo can appear in many collections (and, when the github_repos row is
   // missing, under different stale names): keep one entry per repo id.
@@ -191,12 +195,13 @@ export async function snapshotStars(config: AppConfig, logger: Logger, options: 
         }
 
         if (repo.repoId !== null && repo.repoId !== node.databaseId) {
-          logger.warn(`⭐ Repo ${repo.repoName} resolved to ${node.nameWithOwner} (id=${node.databaseId}), ` +
-            `but the collection references id=${repo.repoId}, keeping the collection repo id.`);
+          logger.warn(`⭐ Skip ${repo.repoName}: GitHub resolved ${node.nameWithOwner} (id=${node.databaseId}), ` +
+            `expected repository id=${repo.repoId}.`);
+          continue;
         }
 
         const snapshot: RepoStarSnapshot = {
-          repoId: repo.repoId ?? node.databaseId,
+          repoId: node.databaseId,
           snapshotDay,
           stargazerCount: node.stargazerCount,
           forksCount: typeof node.forkCount === 'number' ? node.forkCount : null,
@@ -226,7 +231,7 @@ export async function snapshotStars(config: AppConfig, logger: Logger, options: 
     } catch (err) {
       counters.processed += batch.length;
       counters.failed += batch.length;
-      logger.error(err, `⭐ Failed to snapshot a batch of ${batch.length} repos (first: ${batch[0]?.repoName}).`);
+      logger.error({...safeError(err), batchSize: batch.length}, `⭐ Failed to snapshot a repository batch.`);
     }
   });
 

@@ -9,7 +9,7 @@ export function registerRequestAudit(app: FastifyInstance) {
   app.decorateRequest('securityActor', null);
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('X-Request-ID', request.id);
-    if (request.headers.authorization || /^\/(?:q|queries|collections|v1|explorer|user|gh)(?:\/|$)/.test(request.routeOptions.url || '')) {
+    if (request.headers.authorization || /^\/(?:q|qo|queries|collections|v1|explorer|user|gh)(?:\/|$)/.test(request.routeOptions.url || '')) {
       reply.header('Cache-Control', 'no-store');
       reply.header('CDN-Cache-Control', 'no-store');
       reply.header('Vercel-CDN-Cache-Control', 'no-store');

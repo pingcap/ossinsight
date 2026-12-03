@@ -1,4 +1,4 @@
-import {createOperatorAuthenticator, operationsCredentials} from '@ossinsight/api-server';
+import {auditOperatorMetrics, createOperatorAuthenticator, operationsCredentials} from '@ossinsight/api-server';
 import {createServer} from 'http';
 import {Registry} from 'prom-client';
 import {AppConfig} from './env';
@@ -9,7 +9,8 @@ export function prefetchOperations(register: Registry, config: Pick<AppConfig,
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.url !== '/metrics') { res.writeHead(404); res.end(); return; }
-    try { authenticate(req.headers.authorization); }
+    const actor = auditOperatorMetrics('prefetch', req, res);
+    try { actor.id = authenticate(req.headers.authorization); }
     catch (error: any) {
       res.writeHead(error.statusCode === 401 ? 401 : 503);
       res.end('Metrics access unavailable.');
