@@ -6,6 +6,8 @@ export function responseHeaders(headers: AxiosResponse['headers']): Record<strin
   const result: Record<string, string | string[]> = {};
   for (const [name, value] of Object.entries(headers)) {
     if (/^set-cookie2?$/i.test(name)) continue;
+    // The proxy reports its own hourly client quota and shared minute quota.
+    if (/^x-ratelimit-(limit|remaining)(-minute)?$/i.test(name)) continue;
     if (value != null && value !== false) {
       result[name] = Array.isArray(value) ? value.map(String) : String(value);
     }

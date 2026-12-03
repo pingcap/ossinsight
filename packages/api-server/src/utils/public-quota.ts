@@ -32,6 +32,10 @@ export function consumePublicQuota(redis: Pick<Redis, 'eval'>, identity: string,
   return consumeQuota(redis, 'public-query-quota', quotaAddress(identity), maximum, 3_600_000);
 }
 
+export function consumeDataServiceQuota(redis: Pick<Redis, 'eval'>, maximum: number) {
+  return consumeQuota(redis, 'public-data-service-minute', 'all', maximum, 60_000);
+}
+
 export async function consumeGithubSearchQuota(redis: Pick<Redis, 'eval'>, identity: string, clientLimit: number, sharedLimit: number) {
   // A client over its allowance cannot consume another caller's shared budget.
   await consumeQuota(redis, 'github-search-client', quotaAddress(identity), clientLimit, 60_000);

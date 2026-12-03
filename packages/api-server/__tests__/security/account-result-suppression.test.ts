@@ -37,7 +37,8 @@ test('v1 filters upstream rows and counts while suppression applies before a tar
   const app = Fastify();
   app.setErrorHandler(errorHandler);
   registerRequestAudit(app);
-  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 100} as any);
+  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 100, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000} as any);
+  app.decorate('redis', {eval: jest.fn(async () => [1, 60000])} as any);
   const request = jest.fn(async () => ({status: 200, headers: {etag: 'old-fixture', 'vercel-cdn-cache-control': 'max-age=60'}, data: {type: 'sql_endpoint',data: {
     rows: [{id: 42, login: 'renamed-fixture'}, {id: 23, login: 'visible'}], columns: [{col:'id'},{col:'login'}], result: {row_count: 2},
   }}}));

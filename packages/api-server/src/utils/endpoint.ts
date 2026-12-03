@@ -2,6 +2,7 @@ import {accountSuppression, parseSuppressedAccounts} from '@ossinsight/types';
 import {APIError} from "./error";
 import {FastifyInstance} from "fastify";
 import {responseHeaders} from './response-headers';
+import {consumeDataServiceQuota} from './public-quota';
 import {
   EVENT_COVERAGE_WARNING,
   STAR_DATA_INCIDENT_MARKER,
@@ -89,7 +90,18 @@ export function proxyGet(
         return;
       }
 
-      // Retrieve query result from TiDB data service.
+      const limit = app.config.PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE;
+      reply.header('X-RateLimit-Limit-Minute', limit);
+      try {
+        const budget = await consumeDataServiceQuota(app.redis, limit);
+        reply.header('X-RateLimit-Remaining-Minute', budget.remaining);
+      } catch (error) {
+        reply.header('Cache-Control', 'no-store');
+        if (error instanceof APIError && error.statusCode === 429) reply.header('X-RateLimit-Remaining-Minute', 0);
+        throw error;
+      }
+
+      // Each upstream call spends one reservation, including calls that fail.
       const res = await app.tidbDataService.request(targetURL);
       delete res.headers['transfer-encoding'];
       if (pathname === '/collections/repos') res.headers['cache-control'] = 'no-store';

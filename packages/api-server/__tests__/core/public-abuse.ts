@@ -17,6 +17,9 @@ import {DateTime} from 'luxon';
 import CacheBuilder from '../../src/core/cache/CacheBuilder';
 import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
 import {GithubService, UserType} from '../../src/plugins/services/github-service';
+import {proxyGet} from '../../src/utils/endpoint';
+import {errorHandler} from '../../src/utils/http/error-handler';
+import rateLimit from '../../src/plugins/rate-limit';
 import {consumeGithubSearchQuota} from '../../src/utils/public-quota';
 
 let pool: Pool;
@@ -55,6 +58,51 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
   } finally {
     sharedWrite.mockRestore();
     await redis.quit();
+  }
+});
+
+test('public Data Service routes share one minute allowance across replicas after per-client admission', async () => {
+  const connection = {host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: randomUUID()};
+  const firstRedis = new Redis(connection), secondRedis = new Redis(connection);
+  const upstream = jest.fn(async () => ({status: 200, headers: {'X-Ratelimit-Remaining-Minute': '99'}, data: {ok: true}}));
+  const config = {PUBLIC_API_HOURLY_RATE_LIMIT: 1, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 2};
+  async function replica(redis: Redis) {
+    const app = Fastify();
+    app.setErrorHandler(errorHandler);
+    app.decorate<typeof config>('config', config);
+    app.decorate('redis', redis as typeof app.redis);
+    app.decorate('tidbDataService', {request: upstream} as any);
+    await app.register(fp(async () => {}, {name: '@fastify/env'}));
+    await app.register(fp(async () => {}, {name: '@ossinsight/redis'}));
+    await app.register(rateLimit);
+    for (const prefix of ['/v1/repos/:owner/:repo/issue_creators', '/v1/repos/:owner/:repo/pull_request_creators']) {
+      await app.register(async scope => proxyGet(scope, {}, {}), {prefix});
+    }
+    return app;
+  }
+  const first = await replica(firstRedis), second = await replica(secondRedis);
+  const issue = '/v1/repos/example/project/issue_creators', pull = '/v1/repos/example/project/pull_request_creators';
+  try {
+    const admitted = await first.inject({url: issue, remoteAddress: '192.0.2.1'});
+    expect(admitted.statusCode).toBe(200);
+    expect(admitted.headers['x-ratelimit-limit-minute']).toBe('2');
+    expect(admitted.headers['x-ratelimit-remaining-minute']).toBe('1');
+    const hourly = await second.inject({url: pull, remoteAddress: '192.0.2.1'});
+    expect(hourly.statusCode).toBe(429);
+    const last = await Promise.all([
+      first.inject({url: issue, remoteAddress: '192.0.2.2'}),
+      second.inject({url: pull, remoteAddress: '192.0.2.3'}),
+    ]);
+    expect(last.map(response => response.statusCode).sort()).toEqual([200, 429]);
+    for (const response of last) expect(response.headers['x-ratelimit-remaining-minute']).toBe('0');
+    const denied = last.find(response => response.statusCode === 429)!;
+    expect(Number(denied.headers['retry-after'])).toBeGreaterThan(0);
+    expect(Number(denied.headers['retry-after'])).toBeLessThanOrEqual(60);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+    firstRedis.disconnect();
+    secondRedis.disconnect();
   }
 });
 
