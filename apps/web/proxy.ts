@@ -3,6 +3,7 @@ import {isGitHubDataPath, noStoreHeaders} from './lib/data-cache';
 import { NextResponse, type NextRequest } from 'next/server';
 import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
+import {quotaAddress} from '@ossinsight/types';
 import { budgetFailure, publicBudgetKind, publicClientIdentity, isPublicBudgetPath, type PublicBudgetKind } from './lib/request-policy';
 import { suppressedRequestKind } from './lib/suppressed-profiles';
 import { ARCHIVED_ENDPOINT_MESSAGE, archivedRouteKind, isArchiveMode, isArchiveOnlyPath } from './lib/site-mode';
@@ -121,7 +122,7 @@ export async function proxy(request: NextRequest) {
   try {
     const kind = publicBudgetKind(request.nextUrl.pathname);
     const identity = publicClientIdentity(request.headers, process.env.VERCEL === '1');
-    const result = await limiter(kind).limit(identity);
+    const result = await limiter(kind).limit(quotaAddress(identity));
     const failure = budgetFailure(result);
     if (failure) {
       console.warn(JSON.stringify({event: 'public_request_denied', requestId, kind, status: failure.status}));

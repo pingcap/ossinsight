@@ -1,4 +1,5 @@
 import {budgetFailure} from '../budget-failure';
+import {quotaAddress} from '@ossinsight/types';
 import {auditClientAddress} from '../server/request-audit';
 
 export async function checkExplorerQuota(headers: Headers): Promise<Response | undefined> {
@@ -8,7 +9,7 @@ export async function checkExplorerQuota(headers: Headers): Promise<Response | u
       return unavailable();
     }
     const {explorerRateLimit} = await import('../rate-limit');
-    const result = await explorerRateLimit.limit(sourceIP);
+    const result = await explorerRateLimit.limit(quotaAddress(sourceIP));
     const failure = budgetFailure(result);
     if (!failure) return;
     return Response.json({error: failure.status === 429 ? 'Too many requests. Please try again later.' : failure.message}, {
