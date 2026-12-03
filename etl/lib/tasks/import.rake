@@ -53,7 +53,7 @@ namespace :gh do
         puts "skip collection id #{yml['id']}"
         next
       end
-      collection = Collection.create(id: yml['id'], name: yml['name']) if collection.nil?
+      collection ||= Collection.create!(id: yml['id'], name: yml['name'], public: false)
 
       item_names = collection.collection_items.map{|x| x.repo_name}
       add_names = yml['items'] - item_names

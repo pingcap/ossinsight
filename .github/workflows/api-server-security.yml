@@ -40,6 +40,7 @@ on:
       - 'packages/site-shell/src/safe-json.ts'
       - 'packages/sync-github-data/**'
       - 'scripts/load-collection.mjs'
+      - 'scripts/verify-collection.mjs'
       - 'scripts/lib/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/api-server-security.yml'
@@ -87,6 +88,7 @@ on:
       - 'packages/site-shell/src/safe-json.ts'
       - 'packages/sync-github-data/**'
       - 'scripts/load-collection.mjs'
+      - 'scripts/verify-collection.mjs'
       - 'scripts/lib/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/api-server-security.yml'
@@ -129,7 +131,7 @@ jobs:
           npm audit --prefix ops/collection-sync --omit=dev --audit-level=high
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
-      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs
+      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs scripts/lib/collection-verifier.test.mjs
       - name: Verify Explorer cache, recommendation identities and refresh budget
         env:
           NODE_OPTIONS: --experimental-vm-modules
@@ -139,7 +141,7 @@ jobs:
         env:
           NODE_OPTIONS: --experimental-vm-modules
         working-directory: packages/api-server
-        run: pnpm exec jest --maxWorkers=12 --runTestsByPath __tests__/core/executor/query-executor/TiDBPlaygroundQueryExecutor.ts __tests__/worker/queue-worker.ts __tests__/core/email-rekey.ts __tests__/core/app-startup.ts __tests__/core/public-abuse.ts __tests__/core/named-query-budgets.ts __tests__/core/contribution-rank.ts __tests__/core/account-registration.ts __tests__/core/playground-account-filter.ts __tests__/core/request-log-retention.ts __tests__/plugins/services/repo-service.ts
+        run: pnpm exec jest --maxWorkers=12 --runTestsByPath __tests__/core/executor/query-executor/TiDBPlaygroundQueryExecutor.ts __tests__/worker/queue-worker.ts __tests__/core/email-rekey.ts __tests__/core/app-startup.ts __tests__/core/public-abuse.ts __tests__/core/named-query-budgets.ts __tests__/core/explorer-active-questions.ts __tests__/core/contribution-rank.ts __tests__/core/account-registration.ts __tests__/core/playground-account-filter.ts __tests__/core/request-log-retention.ts __tests__/plugins/services/repo-service.ts __tests__/plugins/services/stats-service.ts
 
   containers:
     runs-on: ubuntu-latest

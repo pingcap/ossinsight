@@ -62,7 +62,8 @@ export const APIServerEnvSchema = {
       default: 15
     },
     EXPLORER_USER_MAX_QUESTIONS_ON_GOING: {
-      type: 'number',
+      description: 'Maximum unfinished interactive questions per user, including newly admitted questions.',
+      type: 'integer', minimum: 0, maximum: MAX_EXPLORER_HOURLY_QUESTIONS,
       default: 2
     },
     EXPLORER_GENERATE_SQL_CACHE_TTL: {

@@ -104,12 +104,19 @@ A reviewed cleanup should specify:
 
 ## Preview or prune one bounded batch
 
-The maintenance command supports `stats_api_requests.finished_at` and the
-legacy `access_logs.requested_at`. It needs an explicit table, expected schema
+The maintenance command supports `stats_api_requests.finished_at`,
+`stats_query_summary.executed_at` and the legacy `access_logs.requested_at`.
+It needs an explicit table, expected schema
 and approved UTC date. The operator supplies the cutoff separately for each
-table. Verify timestamps are recorded in UTC. The statistics table must keep
+table. Verify timestamps are recorded in UTC. The request statistics table must keep
 at least the rolling calendar month used by collection counts. The data owner
-can require a longer period for either table.
+can require a longer period for any table.
+
+New query summaries contain the catalog name and execution time. The legacy
+`digest_text` column receives an empty string, and each query-summary report
+returns an empty field for historical rows as well. Before retiring old rows,
+check approvals for the live table, reporting extracts and backups. A preview
+with `--table stats_query_summary` counts eligible rows without reading SQL text.
 
 Before applying a cutoff, confirm recovery and aggregate/reporting needs,
 legal and investigation holds, and backup expiry with the data owner. Skip

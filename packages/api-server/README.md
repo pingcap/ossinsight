@@ -287,6 +287,14 @@ synthetic data. The real Redis integration test exercises BullMQ script discover
 job completion and graceful drain, including the scoped minimatch and UUID updates.
 The repository's production dependency audit runs in the security workflow.
 
+### Concurrent Explorer questions
+
+`EXPLORER_USER_MAX_QUESTIONS_ON_GOING` defaults to 2. New interactive questions reserve a slot before model preparation and release it when the question succeeds, fails or is cancelled. At capacity, the API returns HTTP 429. A value of 0 disables new interactive work for ordinary and trusted users. Previously completed answers remain readable and operator refreshes use their separate batch budget.
+
+For accounts with long question histories, a composite index on `explorer_questions(user_id, status)` lets TiDB locate active rows without scanning completed history.
+
+Unfinished questions from before an upgrade also occupy slots. If a user remains at capacity after a process failure, check the stored job ID and worker state before marking abandoned work cancelled. Roll out the matching API and worker together so their writes respect terminal states.
+
 ### SQL queue worker
 
 The API still produces the two `explorer_*_concurrent_queue` queues. Run their

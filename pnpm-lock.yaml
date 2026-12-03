@@ -968,6 +968,10 @@ importers:
         version: 4.9.5
 
   packages/types:
+    dependencies:
+      ipaddr.js:
+        specifier: 2.5.0
+        version: 2.5.0
     devDependencies:
       '@types/node':
         specifier: ^18.19.130

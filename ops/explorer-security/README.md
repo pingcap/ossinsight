@@ -4,6 +4,10 @@ Web Explorer remains in maintenance mode. The ask route returns the existing
 503 response before parsing input, rate-limit storage, model calls or SQL. This
 change is a prerequisite for a later feature rollout, not approval to enable it.
 
+## Model budget
+
+The web Explorer model budget uses `EXPLORER_RATE_LIMIT` requests per client per minute. An unset value defaults to three. Set it to zero to disable admissions, or choose a whole number from 1 through 60. An invalid setting makes the quota check return HTTP 503. The maintenance check runs before model admission.
+
 ## Generated SQL
 
 `executeGeneratedExplorerPlan` applies `@ossinsight/sql-policy` before opening a

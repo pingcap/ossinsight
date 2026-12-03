@@ -42,14 +42,14 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
     await pool.query('INSERT INTO cache(cache_key,cache_value,expires) VALUES(?,?,300)', [
       sharedKey, JSON.stringify({finishedAt: DateTime.now().toISO(), data: []}),
     ]);
-    await first.searchRepos('existing', 'one');
+    await first.searchRepos('existing', '2001:db8:1::1');
     expect(executor.graphql).not.toHaveBeenCalled();
-    await first.searchRepos('sample', 'one');
-    await first.searchRepos('sample', 'one');
-    await second.searchUsers('person', UserType.USER, 'one');
-    await expect(first.searchUsers('group', UserType.ORG, 'one')).rejects.toMatchObject({statusCode: 429});
+    await first.searchRepos('sample', '2001:db8:1::1');
+    await first.searchRepos('sample', '2001:db8:1::1');
+    await second.searchUsers('person', UserType.USER, '2001:db8:1::2');
+    await expect(first.searchUsers('group', UserType.ORG, '2001:db8:1::3')).rejects.toMatchObject({statusCode: 429});
     const reservations = await Promise.allSettled([
-      first.searchRepos('first', 'two'), second.searchRepos('second', 'three'),
+      first.searchRepos('first', '2001:db8:2::1'), second.searchRepos('second', '192.0.2.3'),
     ]);
     expect(reservations.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     expect(reservations.find(result => result.status === 'rejected')).toMatchObject({reason: {statusCode: 429}});
