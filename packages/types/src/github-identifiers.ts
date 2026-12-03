@@ -1,5 +1,6 @@
+import {loginPattern} from './github-account-list';
+
 const ownerPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-const loginPattern = /^(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}|[A-Za-z0-9][A-Za-z0-9-]{0,63}\[bot\])$/;
 const repositoryPattern = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
 
 export const githubOwnerSchema = {type: 'string', minLength: 1, maxLength: 39, pattern: ownerPattern.source} as const;
