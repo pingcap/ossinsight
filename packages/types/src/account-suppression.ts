@@ -9,23 +9,8 @@
  * variable, a comma-separated list of `login:id` pairs, for example `some-login:12345,other:678`.
  * Both parts are needed because pages address accounts by login and queries address them by id.
  */
-export interface SuppressedAccount {
-  login: string;
-  id: number;
-}
-
-export function parseSuppressedAccounts(value: string | undefined): SuppressedAccount[] {
-  const accounts: SuppressedAccount[] = [];
-  for (const entry of (value ?? '').split(',')) {
-    const [login, id] = entry.trim().split(':');
-    if (!login || !/^[A-Za-z0-9-]+$/.test(login) || !/^[0-9]+$/.test(id ?? '')) {
-      continue;
-    }
-    const value = Number(id);
-    if (Number.isSafeInteger(value) && value > 0) accounts.push({login: login.toLowerCase(), id: value});
-  }
-  return accounts;
-}
+export {parseSuppressedAccounts, type SuppressedAccount} from './github-account-list';
+import type {SuppressedAccount} from './github-account-list';
 
 // These columns denote account identities in the public query catalogs. A
 // repository or collection ID belongs to a different namespace.
