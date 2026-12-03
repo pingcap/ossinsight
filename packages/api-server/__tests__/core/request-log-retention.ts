@@ -14,7 +14,7 @@ beforeAll(async () => {
   await conn.query('USE ??', [schema]);
   user = 'prune_' + createHash('sha256').update(schema).digest('hex').slice(0, 16);
   await conn.query("CREATE USER ?@'%' IDENTIFIED BY 'fixture-only'", [user]);
-  for (const table of ['stats_api_requests', 'access_logs']) {
+  for (const table of ['stats_api_requests', 'access_logs', 'stats_query_summary']) {
     await conn.query("GRANT SELECT, DELETE ON ??.?? TO ?@'%'", [schema, table, user]);
   }
   maintenance = await createConnection({host: fixture.host, port: fixture.port, database: schema, user, password: 'fixture-only'});
@@ -30,12 +30,11 @@ function options(table: string, ...extra: string[]) {
   return readOptions(['--table', table, '--database', schema, '--before', '2020-02-01', '--limit', '2', ...extra]);
 }
 
-test.each(['stats_api_requests', 'access_logs'])('previews and prunes %s in resumable batches', async table => {
-  const statistics = table === 'stats_api_requests';
-  const stamp = statistics ? 'finished_at' : 'requested_at';
-  const insert = statistics
-    ? "INSERT INTO stats_api_requests (method, finished_at) VALUES ('GET', ?)"
-    : 'INSERT INTO access_logs (requested_at) VALUES (?)';
+test.each([
+  ['stats_api_requests', 'finished_at', "INSERT INTO stats_api_requests (method, finished_at) VALUES ('GET', ?)"],
+  ['access_logs', 'requested_at', 'INSERT INTO access_logs (requested_at) VALUES (?)'],
+  ['stats_query_summary', 'executed_at', "INSERT INTO stats_query_summary(query_name,digest_text,executed_at) VALUES ('fixture','legacy',?)"],
+])('previews and prunes %s in resumable batches', async (table, stamp, insert) => {
   for (const date of ['2020-01-01', '2020-01-01', '2020-01-01', '2020-02-01', '2020-03-01']) {
     await conn.query(insert, [date]);
   }

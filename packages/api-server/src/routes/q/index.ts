@@ -26,9 +26,9 @@ const queryHandler: FastifyPluginAsync = async (app, opts): Promise<void> => {
     }
     const res = await app.queryRunner.query<any>(queryName, req.query);
 
-    const { sql, requestedAt, refresh } = res;
-    app.statsService.addQueryStatsRecord(queryName, sql, requestedAt, refresh).catch((err) => {
-      app.log.info(err, `Failed to add query stats record for ${queryName}.`);
+    const { requestedAt, refresh } = res;
+    app.statsService.addQueryStatsRecord(queryName, requestedAt, refresh).catch(() => {
+      app.log.info('Failed to add query statistics record.');
     });
 
     if (res.data_quality?.status === 'degraded') {
