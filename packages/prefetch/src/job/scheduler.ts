@@ -57,7 +57,7 @@ export class JobScheduler {
             return false;
         }
 
-        this.logger.info({ job }, `🚶‍ Pushing query <%s> into queue <%s> (wait: %d).`, queryName, refreshQueue, queue.length());
+        this.logger.info(`🚶‍ Pushing query <%s> into queue <%s> (wait: %d).`, queryName, refreshQueue, queue.length());
         queueWaitsGauge.set({ queue: refreshQueue }, queue.length());
         prefetchQueryCounter.inc({ query: queryName, phase: 'queued' });
 

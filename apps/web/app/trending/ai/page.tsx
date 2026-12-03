@@ -6,7 +6,7 @@ import { BreadcrumbListJsonLd, FAQPageJsonLd, ItemListJsonLd } from '@/component
 import { TrendingAIContent } from './content';
 import type { AIRepoItem, TrendingAIResponse } from './api/route';
 
-export const revalidate = 3600;
+export const dynamic = 'force-dynamic';
 
 const TITLE = 'Trending AI Repositories on GitHub — Real-Time Rankings 2026 | OSSInsight';
 const DESCRIPTION =

@@ -5,6 +5,7 @@ RUN npm install --global pnpm@10.29.3 --ignore-scripts --no-audit --no-fund
 WORKDIR /source
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/api-server/package.json ./packages/api-server/package.json
+COPY packages/api-server/patches ./packages/api-server/patches
 COPY packages/types/package.json ./packages/types/package.json
 COPY packages/sql-policy/package.json ./packages/sql-policy/package.json
 RUN pnpm install --filter @ossinsight/api-server... --frozen-lockfile --ignore-scripts --network-concurrency 8

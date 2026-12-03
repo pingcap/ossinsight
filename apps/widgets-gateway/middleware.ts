@@ -1,3 +1,4 @@
+import { responseHeaders } from './lib/response-headers';
 import { next } from '@vercel/functions/middleware';
 import { isSuppressedRequest, parseSuppressedAccounts } from './lib/suppression';
 
@@ -25,8 +26,8 @@ export default function middleware(request: Request) {
   if (removed) {
     return new Response('Not found', {
       status: 404,
-      headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'X-Widget-Gateway': 'removed' },
+      headers: { ...responseHeaders, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'X-Widget-Gateway': 'removed' },
     });
   }
-  return next();
+  return next({headers: responseHeaders});
 }

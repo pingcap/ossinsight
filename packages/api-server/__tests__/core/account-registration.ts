@@ -73,9 +73,12 @@ test('disabling and re-enabling a bound account takes effect on the next request
   const {service, identity, profile} = serviceFor('900000005');
   const fetch = jest.spyOn(service, 'fetchAuth0UserInfo').mockResolvedValue(profile);
   const id = await service.findOrCreateUserByAccount(identity, 'synthetic-token');
-  const request = {user: {sub: identity.sub}} as any;
+  const request = {user: {sub: identity.sub}, headers: {authorization: 'synthetic-token'}} as any;
+  const before = await userCount();
   await app.mysql.query('UPDATE sys_users SET enable = 0 WHERE id = ?', [id]);
   await expect(service.checkAccountStatus(request)).rejects.toMatchObject({statusCode: 403});
+  await expect(service.getUserIdOrCreate(request)).rejects.toMatchObject({statusCode: 403});
+  expect(await userCount()).toBe(before);
   await expect(service.findOrCreateUserByAccount(identity, 'synthetic-token')).rejects.toMatchObject({statusCode: 403});
   await app.mysql.query('UPDATE sys_users SET enable = 1 WHERE id = ?', [id]);
   await expect(service.checkAccountStatus(request)).resolves.toBeUndefined();

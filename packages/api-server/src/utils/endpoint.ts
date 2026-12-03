@@ -1,7 +1,9 @@
+import {accountSuppression, parseSuppressedAccounts} from '@ossinsight/types';
 import {APIError} from "./error";
 import {FastifyInstance} from "fastify";
 import {responseHeaders} from './response-headers';
 import {
+  EVENT_COVERAGE_WARNING,
   STAR_DATA_INCIDENT_MARKER,
   STAR_DATA_UNAVAILABLE_MARKER,
   getPublicApiDataQuality,
@@ -35,6 +37,8 @@ export function proxyGet(
   opts: Record<any, any>,
   schema: Record<any, any>
 ) {
+    const accounts = parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS);
+    const suppression = accountSuppression(accounts);
     app.get('/', {
       config: {
         rateLimit: {
@@ -50,6 +54,9 @@ export function proxyGet(
 
       // Derive the credentialed upstream route only from our registered template.
       const targetURL = publicDataServiceTarget(req.routeOptions.url || '', req.query as any, req.params as any);
+      if (suppression.hasSuppressedParameter({...req.query as object, ...req.params as object})) {
+        throw new APIError(404, 'Resource not found.');
+      }
       const pathname = targetURL.split('?')[0];
       const collectionId = (req.params as Record<string, unknown>).collection_id;
       if (collectionId !== undefined) await app.collectionService.assertPublicCollection(collectionId);
@@ -95,6 +102,15 @@ export function proxyGet(
         delete res.headers['content-length'];
       }
 
+      if (accounts.length && res.status >= 200 && res.status < 300) {
+        const body = res.data?.data;
+        if (!Array.isArray(body?.rows)) throw new APIError(502, 'Invalid upstream response.');
+        const fields = Array.isArray(body.columns) ? body.columns.map((col: DataServiceResponseColumn) => col?.col) : undefined;
+        const rows = suppression.visibleRows(body.rows, fields);
+        res.data = {...res.data, data: {...body, rows, result: {...body.result, row_count: rows.length}}};
+        for (const header of ['content-length', 'content-md5', 'etag', 'last-modified']) delete res.headers[header];
+      }
+
       if (dataQuality === 'tainted') {
         const body = typeof res.data === 'object' && res.data !== null
           ? { ...res.data, data_quality: STAR_DATA_INCIDENT_MARKER }
@@ -103,7 +119,7 @@ export function proxyGet(
         reply
           .code(res.status)
           .headers(responseHeaders(res.headers))
-          .header('Warning', '199 - "degraded data: event-derived counts are lower bounds"')
+          .header('Warning', EVENT_COVERAGE_WARNING)
           .serializer((payload: unknown) => JSON.stringify(payload))
           .send(body);
         return;

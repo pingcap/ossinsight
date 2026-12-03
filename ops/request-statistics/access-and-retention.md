@@ -55,8 +55,13 @@ and the order of [privilege checks](https://docs.pingcap.com/tidb/stable/privile
 This prevents the ordinary API credential from modifying existing statistics;
 it is not an immutable audit store. The writer can still append false events
 if compromised, and a database administrator retains maintenance powers.
-`SELECT` remains for existing readers. Operational security events have their
-own access and retention requirements.
+`SELECT` remains for existing readers. The API emits one structured
+`api_request` event per response. It contains the request ID, reviewed
+resource and trusted source IP. Fastify's automatic request lifecycle logging
+is disabled. The Sentry transport receives warnings and errors and omits the
+full log record. Operators should restrict access to the API log sink and
+record its retention period and the error tracker's retention period separately
+from the statistics tables.
 
 ## Establish the historical-data decision before executing it
 
@@ -97,7 +102,59 @@ A reviewed cleanup should specify:
   writes can reintroduce expired records; partition removal alone does not
   prevent that. Check this before enabling a schedule.
 
-No default retention period or cleanup scheduler is enabled by this change.
+## Preview or prune one bounded batch
+
+The maintenance command supports `stats_api_requests.finished_at`,
+`stats_query_summary.executed_at` and the legacy `access_logs.requested_at`.
+It needs an explicit table, expected schema
+and approved UTC date. The operator supplies the cutoff separately for each
+table. Verify timestamps are recorded in UTC. The request statistics table must keep
+at least the rolling calendar month used by collection counts. The data owner
+can require a longer period for any table.
+
+New query summaries contain the catalog name and execution time. The legacy
+`digest_text` column receives an empty string, and each query-summary report
+returns an empty field for historical rows as well. Before retiring old rows,
+check approvals for the live table, reporting extracts and backups. A preview
+with `--table stats_query_summary` counts eligible rows without reading SQL text.
+
+Before applying a cutoff, confirm recovery and aggregate/reporting needs,
+legal and investigation holds, and backup expiry with the data owner. Skip
+a table if a hold covers any row in the proposed range. The command applies
+the cutoff to **every** earlier row in that table. It has no per-record hold
+list. TiDB 8.5.1 requires table-level `SELECT` for the bounded preview.
+Use a dedicated maintenance account with `SELECT` on the reviewed table,
+adding `DELETE` only to run the cleanup. This account can read historical data.
+Keep its credentials outside the API and analytics services.
+Supply the connection URL through the private environment variable
+`REQUEST_LOG_MAINTENANCE_URL`. Remote connections require verified TLS.
+
+Build the API workspace and its dependencies, then run this from
+`packages/api-server` against the expected schema. For the legacy table
+substitute `access_logs` and its separately approved cutoff.
+
+```sh
+node dist/cmd/prune-request-logs.js --table stats_api_requests \
+  --database "$EXPECTED_SCHEMA" --before "$APPROVED_CUTOFF" --limit 250
+```
+
+The preview counts up to the specified limit using only the timestamp range.
+An exact cutoff match stays in the table. The command verifies the schema,
+database date and presence of a visible leading timestamp index. On large
+installations inspect the deployed query plan and check latency and lock waits
+before proceeding. Add `--apply` to commit one batch of at most 1,000 rows.
+The receipt records the table, cutoff, limit and count. Save each receipt in
+the private maintenance record. After an interrupted run, preview the same
+cutoff again. Each run selects from the remaining rows, including older rows
+inserted after a previous run. Duplicate timestamps need no pagination cursor.
+
+Keep a fixed cutoff while draining a backlog, pace invocations, and stop if
+load or lock contention exceeds the deployment's operating limits. A final
+empty preview confirms the live table at that instant. Schedule further runs
+only under the approved retention policy. The command leaves partitions,
+retained legacy fields, aggregates, and backup expiry to their respective
+maintenance procedures.
+
 Keep the historical-data issue open until the approved live cleanup, retained
 legacy rows, access restrictions and relevant backups have all been verified.
 Use the deployed TiDB version's [partition documentation](https://docs.pingcap.com/tidb/stable/partitioned-table/)

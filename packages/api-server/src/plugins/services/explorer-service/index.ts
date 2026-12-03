@@ -1,13 +1,14 @@
 import {MySQLPromisePool} from "@fastify/mysql";
-import async from "async";
+import {RefreshBudget, REFRESH_LIMIT} from "./refresh-budget";
 import {Job, Queue} from "bullmq";
 import {randomUUID} from "crypto";
 import {FastifyBaseLogger} from "fastify";
 import fp from "fastify-plugin";
-import {DateTime} from "luxon";
-import {Connection, PoolConnection, ResultSetHeader} from "mysql2/promise";
+import {DateTime, Duration} from "luxon";
+import {Connection, PoolConnection, ResultSetHeader, RowDataPacket} from "mysql2/promise";
 import crypto from "node:crypto";
 import {TiDBPlaygroundQueryExecutor} from "../../../core/executor/query-executor/TiDBPlaygroundQueryExecutor";
+import {MAX_EXPLORER_HOURLY_QUESTIONS} from '../../../env';
 import {enforceSQLPolicy} from '../../../core/playground/sql-policy';
 import {withConnection, withTransaction} from "../../../utils/db";
 import {
@@ -52,6 +53,12 @@ import {
     ValidateSQLResult
 } from "./types";
 
+interface HourlyQuestionRow extends RowDataPacket {
+    id: string;
+    status: QuestionStatus;
+    retrySeconds: number;
+}
+
 declare module 'fastify' {
     interface FastifyInstance {
         explorerService: ExplorerService;
@@ -75,7 +82,8 @@ export default fp(async (app: any) => {
           generateSQLCacheTTL: app.config.EXPLORER_GENERATE_SQL_CACHE_TTL,
           querySQLCacheTTL: app.config.EXPLORER_QUERY_SQL_CACHE_TTL,
           outputAnswerInStream: app.config.EXPLORER_OUTPUT_ANSWER_IN_STREAM
-      }
+      },
+      new RefreshBudget(app.redis)
     ));
 }, {
     name: '@ossinsight/explorer-service',
@@ -110,7 +118,8 @@ export class ExplorerService {
       private readonly playgroundQueryExecutor: TiDBPlaygroundQueryExecutor,
       private readonly lowConcurrentQueue: Queue,
       private readonly highConcurrentQueue: Queue,
-      options?: Partial<ExplorerOption>
+      options?: Partial<ExplorerOption>,
+      private readonly refreshBudget = new RefreshBudget()
     ) {
         this.options = Object.assign({}, {
             userMaxQuestionsPerHour: 20,
@@ -123,10 +132,15 @@ export class ExplorerService {
         }, options || {});
     }
 
-    async newQuestion(
-      userId: number, q: string, ignoreCache: boolean = false, ignoreRateLimit: boolean = false,
-      needReview: boolean = false, batchJobId: string | null = null, maxOnGoingQuestions: number = 1
-    ): Promise<Question> {
+    async newQuestion(userId: number, q: string, ignoreCache = false): Promise<Question> {
+        return this.createSubmittedQuestion(userId, q, ignoreCache, null);
+    }
+
+    private async createSubmittedQuestion(userId: number, q: string, ignoreCache: boolean, batchJobId: string | null): Promise<Question> {
+        if (batchJobId) {
+            if (userId !== SYSTEM_USER_ID) throw new APIError(403, 'Invalid refresh owner.');
+            await this.refreshBudget.update(batchJobId, 'claim');
+        }
         const questionId = randomUUID();
         const logger = this.logger.child({ questionId: questionId });
         const normalizedQuestion = this.normalizeQuestion(q);
@@ -154,12 +168,6 @@ export class ExplorerService {
           }
         }
 
-        // Give the trusted users more daily requests.
-        let limit = this.options.userMaxQuestionsPerHour;
-        if (await this.checkIfTrustedUser(userId)) {
-          limit = this.options.trustedUsersMaxQuestionsPerHour;
-        }
-
         // Create the new question.
         const question: Question = {
           id: questionId,
@@ -169,30 +177,34 @@ export class ExplorerService {
           title: q,
           recommendedQuestions: [],
           batchJobId: batchJobId,
-          needReview: needReview,
+          needReview: batchJobId !== null,
           recommended: false,
           createdAt: DateTime.utc(),
           hitCache: false,
           preceding: 0
         }
+        const limit = !batchJobId && await this.checkIfTrustedUser(userId)
+          ? this.options.trustedUsersMaxQuestionsPerHour : this.options.userMaxQuestionsPerHour;
         await withTransaction(this.tidb, async (conn: Connection) => {
-          if (!ignoreRateLimit) {
+          if (!batchJobId) {
             const [users] = await conn.query<any[]>('SELECT id FROM sys_users WHERE id = ? FOR UPDATE', [userId]);
             if (users.length !== 1) throw new APIError(401, 'User account unavailable.');
             // Locking the stable user row also serializes the first-ever requests.
-            const previousQuestions = await this.getUserPastHourQuestionsWithLock(conn, userId);
-            if (previousQuestions.length >= limit) {
-              const oldestQuestion = previousQuestions.reduce((prev, current) => (prev.createdAt < current.createdAt) ? prev : current);
-              const now = DateTime.utc();
-              const waitMinutes = oldestQuestion.createdAt.diff(now.minus({ hour: 1 }), ["minutes", "seconds"]);
+            if (limit === 0) {
+              throw new ExplorerTooManyRequestError('New Explorer questions are disabled for this account.', 60);
+            }
+            const previousQuestions = await this.getUserPastHourQuestionsWithLock(conn, userId, limit);
+            if (previousQuestions.length === limit) {
+              // When the allowance has been lowered, enough of the newest questions must expire.
+              const seconds = previousQuestions[limit - 1].retrySeconds;
+              const waitMinutes = Duration.fromObject({seconds}).shiftTo("minutes", "seconds");
               const waitMinutesText = waitMinutes.toHuman();
-              throw new ExplorerTooManyRequestError(`Too many questions request in the past hour, please wait ${waitMinutesText}.`, waitMinutes.minutes);
+              throw new ExplorerTooManyRequestError(`Too many questions request in the past hour, please wait ${waitMinutesText}.`, Math.max(1, Math.ceil(waitMinutes.as("minutes"))));
             }
 
             const onGongStatuses = [QuestionStatus.AnswerGenerating, QuestionStatus.SQLValidating, QuestionStatus.Waiting, QuestionStatus.Running];
             const onGongQuestions = previousQuestions.filter(q => onGongStatuses.includes(q.status));
-            const maxOnGoing = maxOnGoingQuestions ?? this.options.userMaxQuestionsOnGoing;
-            if (onGongQuestions.length >= maxOnGoing) {
+            if (onGongQuestions.length >= 1) {
               logger.info("There are %d previous question on going, cancel them.", onGongQuestions.length);
               await this.cancelQuestions(conn, onGongQuestions.map(q => q.id));
             }
@@ -432,18 +444,18 @@ export class ExplorerService {
         }
 
 
+        // In the pinned BullMQ 3.x, prioritized interactive jobs precede the FIFO refresh backlog.
+        const options = question.userId === SYSTEM_USER_ID && question.needReview && question.batchJobId
+            ? {jobId: question.queueJobId} : {jobId: question.queueJobId, priority: 1};
+
         switch (question.queueName) {
             case QuestionQueueNames.Low:
                 log.info("Pushing the question to the low concurrent queue.");
-                await this.lowConcurrentQueue.add(QuestionQueueNames.Low, {id: question.id}, {
-                    jobId: question.queueJobId
-                });
+                await this.lowConcurrentQueue.add(QuestionQueueNames.Low, {id: question.id}, options);
                 break;
             case QuestionQueueNames.High:
                 log.info("Pushing the question to the high concurrent queue.");
-                await this.highConcurrentQueue.add(QuestionQueueNames.High, {id: question.id}, {
-                    jobId: question.queueJobId
-                });
+                await this.highConcurrentQueue.add(QuestionQueueNames.High, {id: question.id}, options);
                 break;
             default:
                 log.warn("No queue name provided, the question will not be executed.");
@@ -694,22 +706,20 @@ export class ExplorerService {
         };
     }
 
-    async getUserPastHourQuestionsWithLock(conn: Connection, userId: number): Promise<Question[]> {
-        const connection = conn || this.tidb;
-        const [rows] = await connection.query<any[]>(`
-            SELECT
-                BIN_TO_UUID(id) AS id, hash, user_id AS userId, status, title, answer, revised_title AS revisedTitle, not_clear AS notClear,
-                assumption, combined_title AS combinedTitle, sql_can_answer AS sqlCanAnswer, query_sql AS querySQL, query_hash AS queryHash, engines, plan,
-                queue_name AS queueName, queue_job_id AS queueJobId, recommended_questions AS recommendedQuestions,
-                result, chart, answer_summary AS answerSummary, recommended, hit_cache AS hitCache,
-                created_at AS createdAt, requested_at AS requestedAt, executed_at AS executedAt, finished_at AS finishedAt,
-                spent, error_type AS errorType, error
+    private async getUserPastHourQuestionsWithLock(conn: Connection, userId: number, limit: number): Promise<HourlyQuestionRow[]> {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EXPLORER_HOURLY_QUESTIONS) {
+            throw new APIError(500, 'Invalid Explorer hourly quota configuration.');
+        }
+        const [rows] = await conn.query<HourlyQuestionRow[]>(`
+            SELECT BIN_TO_UUID(id) AS id, status,
+                   TIMESTAMPDIFF(SECOND, NOW(), created_at + INTERVAL 1 HOUR) AS retrySeconds
             FROM explorer_questions
             WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
             FOR UPDATE
-        `, [userId]);
-        return rows.map(row => this.mapRecordToQuestion(row));
+        `, [userId, limit]);
+        return rows;
     }
 
     mapRecordToQuestion(row: any): Question {
@@ -1117,10 +1127,14 @@ export class ExplorerService {
         `, [values]);
     }
 
-    private async auditPrivilegedOperation(action: string, resource: string, audit: {userId: number; requestId: string}, run: () => Promise<void>, changes?: {tagIds: number[]}): Promise<void> {
+    private requireVerifiedOperator(audit: {userId: number; requestId: string}) {
         if (!audit || !Number.isSafeInteger(audit.userId) || audit.userId <= 0 || !audit.requestId) {
             throw new APIError(401, 'A verified operator identity is required.');
         }
+    }
+
+    private async auditPrivilegedOperation(action: string, resource: string, audit: {userId: number; requestId: string}, run: () => Promise<void>, changes?: {tagIds: number[]}): Promise<void> {
+        this.requireVerifiedOperator(audit);
         const record = {event: 'explorer_privileged_operation', actor: `user:${audit.userId}`, userId: audit.userId,
             requestId: audit.requestId, action, resource, ...changes};
         this.logger.info({...record, outcome: 'started'});
@@ -1150,9 +1164,31 @@ export class ExplorerService {
         }, {tagIds});
     }
 
-    async refreshRecommendQuestions(audit: {userId: number; requestId: string}): Promise<void> {
-        return this.auditPrivilegedOperation('refresh_recommendations', 'all_recommended_questions', audit,
-            () => this.refreshRecommendQuestionsInternal(audit));
+    async refreshRecommendQuestions(audit: {userId: number; requestId: string}) {
+        this.requireVerifiedOperator(audit);
+        const admission = await this.refreshBudget.start(randomUUID());
+        if (admission.status !== 'started') return admission;
+
+        const {batchJobId} = admission;
+        const completion = this.auditPrivilegedOperation('refresh_recommendations', 'all_recommended_questions', audit, async () => {
+            // Keep a live, slow preparation exclusive; a terminated API process stops renewing.
+            const heartbeat = setInterval(() => {
+                void this.refreshBudget.update(batchJobId, 'renew').catch(() => {
+                    this.logger.error({event: 'explorer_refresh_lease_unavailable', batchJobId});
+                });
+            }, 5 * 60_000);
+            heartbeat.unref();
+            try {
+                await this.refreshRecommendQuestionsInternal(batchJobId, audit);
+            } catch (error) {
+                await this.refreshBudget.update(batchJobId, 'failed');
+                throw error;
+            } finally {
+                clearInterval(heartbeat);
+            }
+            await this.refreshBudget.update(batchJobId, 'completed');
+        });
+        return {...admission, completion};
     }
 
     private async recommendQuestionInternal(questionId: string): Promise<void> {
@@ -1239,30 +1275,33 @@ export class ExplorerService {
         });
     }
 
-    private async refreshRecommendQuestionsInternal(audit: {userId: number; requestId: string}): Promise<void> {
-        const recommendQuestions = await this.getRecommendQuestionsByTag(1000);
-        const batchJobId = randomUUID();
-        const queue = async.queue<RecommendQuestion>((oldQuestion, callback) => {
-            this.refreshRecommendQuestion(oldQuestion, batchJobId, audit).then(() => callback(), callback);
-        }, 3);
-        const results = await Promise.allSettled(recommendQuestions.map(question => queue.pushAsync(question)));
-        const failed = results.filter(result => result.status === 'rejected').length;
-        this.logger.info({event: 'explorer_privileged_batch', actor: `user:${audit.userId}`, requestId: audit.requestId,
-            batchJobId, total: results.length, failed, outcome: failed ? 'failed' : 'completed'});
-        if (failed) throw new Error('Some recommended questions could not be refreshed.');
-    }
-
-    private async refreshRecommendQuestion(oldQuestion: RecommendQuestion, batchJobId: string, audit: {userId: number; requestId: string}): Promise<void> {
-        const record = {event: 'explorer_privileged_refresh', actor: `user:${audit.userId}`, requestId: audit.requestId,
-            batchJobId, questionId: oldQuestion.questionId};
-        try {
-            const newQuestion = await this.newQuestion(0, oldQuestion.title, true, true, true, batchJobId);
-            if (newQuestion && !newQuestion.hitCache) await this.prepareQuestion(newQuestion);
-            this.logger.info({...record, newQuestionId: newQuestion?.id, outcome: 'submitted'});
-        } catch (error) {
-            this.logger.error({...record, outcome: 'failed'});
-            throw error;
+    private async refreshRecommendQuestionsInternal(batchJobId: string, audit: {userId: number; requestId: string}) {
+        const [questions] = await this.tidb.query<(RowDataPacket & {questionId: string; title: string})[]>(
+            'SELECT BIN_TO_UUID(id) AS questionId, title FROM explorer_questions WHERE recommended = 1 ORDER BY RAND() LIMIT ?',
+            [REFRESH_LIMIT],
+        );
+        let failed = 0;
+        for (const oldQuestion of questions) {
+            const record = {event: 'explorer_privileged_refresh', actor: `user:${audit.userId}`, requestId: audit.requestId,
+                batchJobId, questionId: oldQuestion.questionId};
+            try {
+                const question = await this.createSubmittedQuestion(SYSTEM_USER_ID, oldQuestion.title, true, batchJobId);
+                try {
+                    await this.refreshBudget.update(batchJobId, 'renew');
+                } catch (error) {
+                    await this.saveQuestionError(question.id, QuestionFeedbackType.ErrorUnknown, 'Refresh reservation unavailable.');
+                    throw error;
+                }
+                await this.prepareQuestion(question);
+                this.logger.info({...record, newQuestionId: question.id, outcome: 'submitted'});
+            } catch {
+                failed++;
+                this.logger.error({...record, outcome: 'failed'});
+            }
         }
+        this.logger.info({event: 'explorer_privileged_batch', actor: `user:${audit.userId}`, requestId: audit.requestId,
+            batchJobId, total: questions.length, failed, outcome: failed ? 'failed' : 'completed'});
+        if (failed) throw new Error('Some recommended questions could not be refreshed.');
     }
 
     // Question feedback.

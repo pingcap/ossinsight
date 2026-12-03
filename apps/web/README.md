@@ -94,8 +94,9 @@ analytics scripts use that nonce; production scripts cannot use arbitrary inline
 JavaScript or eval. The root layout reads request headers, so HTML uses dynamic
 rendering instead of sharing a cached nonce. Internal data caching remains
 available. Docs/blog are rendered by their separate deployment with its own strict
-nonce CSP. The static fallback CSP excludes `/blog` and `/docs` so it cannot overwrite that stronger forwarded policy; common security headers still apply everywhere. Docs HTML also renders dynamically,
-while non-HTML exports and assets retain caching. Remote SVG image optimization is
-disabled, and HTTPS responses include HSTS. Development permits eval for Next's
+nonce CSP. The static fallback CSP excludes `/blog` and `/docs` so it cannot overwrite that stronger forwarded policy; common security headers still apply everywhere. Docs HTML and its six audited HTTP handlers render per request. Static assets
+remain cacheable. The web app serves bundled artwork directly. The origin redirects previous Explore links to seven fixed public PNGs.
+Vercel handles the previous image URLs at its CDN. Its image configuration
+accepts only those same seven local files, the original widths and quality 75. HTTPS responses include HSTS. Development permits eval for Next's
 local debugging runtime. Verify real preview page rendering and CSP console
 messages before promoting a deployment.

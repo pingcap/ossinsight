@@ -29,14 +29,15 @@ afterAll(releaseTestDatabase);
 
 describe('connection limits', () => {
   test('concurrent public requests reserve one shared Redis quota atomically', async () => {
-    const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT)});
+    const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: randomUUID()});
     try {
-      const identity = `test-${randomUUID()}`;
-      const results = await Promise.allSettled(Array.from({length: 60}, () => consumePublicQuota(redis, identity, 25)));
+      const clients = ['2001:db8::1', '2001:db8::2'];
+      const results = await Promise.allSettled(Array.from({length: 60}, (_, i) => consumePublicQuota(redis, clients[i % 2], 25)));
       expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(25);
       const rejected = results.filter(result => result.status === 'rejected') as PromiseRejectedResult[];
       expect(rejected).toHaveLength(35);
       expect(rejected.every(result => result.reason.statusCode === 429)).toBe(true);
+      expect((await consumePublicQuota(redis, '2001:db8:0:1::1', 25)).remaining).toBe(24);
     } finally { await redis.quit(); }
   });
   test('named-query array literals preserve text in either SQL escaping mode', async () => {
@@ -180,7 +181,11 @@ test('private collections remain inaccessible through named SQL and warmed cache
     await pool.query('UPDATE collection_items SET deleted_at = NOW() WHERE collection_id = 90001');
     expect((await service.getCollectionRepos(90001)).data).toEqual([]);
     expect((await runner.query<any[]>('get-repo-collections', {repoId: 42})).data).toEqual([]);
+    const [removed] = await pool.query<any[]>(sql);
+    expect(removed).toHaveLength(0);
     await pool.query('UPDATE collection_items SET deleted_at = NULL WHERE collection_id = 90001');
+    const [restored] = await pool.query<any[]>(sql);
+    expect(restored.map(row => Number(row.id))).toEqual([90001]);
     await pool.query('UPDATE collections SET public = 0 WHERE id = 90001');
     await expect(service.getCollectionRepos(90001)).rejects.toMatchObject({statusCode: 404});
     const [hidden] = await pool.query<any[]>(sql);

@@ -36,13 +36,16 @@ export function parseWidgetRequest(vendor: string | undefined, name: string | un
   }
 
   const entries: Array<[string, string]> = [];
+  const values = new Map<string, string>();
   for (const [key, value] of params.entries()) {
     if (!KNOWN_PARAMS.has(key)) {
       continue;
     }
-    if (!VALUE_PATTERN.test(value)) {
+    // Sorting conflicting values would change which value the live renderer uses.
+    if (!VALUE_PATTERN.test(value) || (values.has(key) && values.get(key) !== value)) {
       return null;
     }
+    values.set(key, value);
     entries.push([key, value]);
   }
   entries.sort(([a, av], [b, bv]) => (a === b ? av.localeCompare(bv) : a.localeCompare(b)));
@@ -59,6 +62,12 @@ export function parseWidgetRequest(vendor: string | undefined, name: string | un
     // The query is kept readable in the path so the list of snapshots doubles as the list of widgets in use.
     snapshotPath: `snapshots/${name}/${Buffer.from(query).toString('base64url') || '_'}.png`,
   };
+}
+
+export function widgetThumbnailUrl(widget: WidgetRequest, renderer: string): URL {
+  const address = new URL(`widgets/official/${widget.name}/thumbnail.png`, renderer.replace(/\/?$/, '/'));
+  address.search = widget.query;
+  return address;
 }
 
 export function noticeText(): BarText {

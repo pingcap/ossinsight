@@ -14,6 +14,12 @@ test('the gateway reports its routing decision without request data', async t =>
   const removed = middleware(new Request('https://example.test/api/thumbnail?user_id=42'));
   assert.equal(forwarded.headers.get('x-middleware-next'), '1');
   assert.equal(removed.status, 404);
+  for (const response of [forwarded, removed]) {
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.match(response.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+    assert.match(response.headers.get('strict-transport-security') || '', /max-age=/);
+  }
   assert.equal(log.mock.calls.length, 2);
   for (const [index, [route, decision]] of [['widgets', 'forwarded'], ['thumbnail', 'not_found']].entries()) {
     const record = JSON.parse(log.mock.calls[index].arguments[0]);

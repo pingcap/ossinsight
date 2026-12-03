@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import type {RowDataPacket} from "mysql2/promise";
 import {TiDBPlaygroundQueryExecutor} from "../../executor/query-executor/TiDBPlaygroundQueryExecutor";
 
 export class SQLRunner {
@@ -6,25 +7,18 @@ export class SQLRunner {
     constructor(private readonly executor: TiDBPlaygroundQueryExecutor) {}
   
     async run(sql: string) {
-        try {
-            const start = DateTime.now();
-            const [data, fields] = await this.executor.execute('playground-sql', sql);
-            const end = DateTime.now();
+        const start = DateTime.now();
+        const [data, fields] = await this.executor.execute<RowDataPacket[]>('playground-sql', sql);
+        const end = DateTime.now();
 
-            return {
-                requestedAt: start,
-                finishedAt: end,
-                spent: end.diff(start).as("seconds"),
-                sql: sql,
-                fields,
-                data,
-            };
-        } catch (e) {
-            if (e) {
-                (e as any).sql = sql;
-            }
-            throw e;
-        }
+        return {
+            requestedAt: start,
+            finishedAt: end,
+            spent: end.diff(start).as("seconds"),
+            sql: sql,
+            fields,
+            data,
+        };
     }
 
 }

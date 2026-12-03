@@ -54,7 +54,7 @@ async function main() {
 }
 
 main().catch((err) => {
-  logger.error(err);
+  logger.error({err}, 'Prefetch service failed');
   process.exit(1);
 });
 
@@ -135,7 +135,7 @@ async function prefetch(options: Options) {
     .forEach((prefetchJob) => {
       if (options.once) {
         jobScheduler.scheduleJob(prefetchJob).then(null).catch((err) => {
-          logger.error(err, `❌ Failed to execute prefetch job (once mode) for query ${prefetchJob.queryName}.`);
+          logger.error({err}, `❌ Failed to execute prefetch job (once mode) for query ${prefetchJob.queryName}.`);
         });
         return;
       } else {
@@ -143,7 +143,7 @@ async function prefetch(options: Options) {
           prefetchJob.refreshCron,
           function () {
             jobScheduler.scheduleJob(prefetchJob).then(null).catch((err) => {
-              logger.error(err, `❌ Failed to execute prefetch job (cron mode) for query ${prefetchJob.queryName}.`);
+              logger.error({err}, `❌ Failed to execute prefetch job (cron mode) for query ${prefetchJob.queryName}.`);
             });
           },
           null,

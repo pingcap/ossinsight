@@ -3,6 +3,7 @@ import {withRequestAudit} from '@/lib/server/route-audit';
 import { getCollectionRanking, jsonResponse } from '@/lib/server/internal-api';
 
 export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
 
 const AI_COLLECTIONS = [
   { id: 10098, category: 'AI Agents' },

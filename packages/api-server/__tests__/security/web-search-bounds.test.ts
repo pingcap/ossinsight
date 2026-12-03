@@ -108,7 +108,11 @@ test('repository details and published lists honor account removals', async () =
       executeOneRow: async () => ({owner_id: 77, owner_login: 'renamed', full_name: 'renamed/repo'}),
       executeRows: async () => ({rows: repoRows}),
     },
-    '@/lib/collections': {getCollectionRankingQueryName: () => 'fixture-ranking'},
+    '@/lib/collections': {
+      getCollectionRankingQueryName: () => 'fixture-ranking',
+      getCollectionHistoryQueryName: () => 'fixture-history',
+      getCollectionHistoryRankQueryName: () => 'fixture-history-rank',
+    },
     '@/lib/data-quality': {isStarRankingDegraded: () => false},
     '@/lib/data-service/routes': {runQuery: async () => ({data: repoRows})},
   });
@@ -120,5 +124,8 @@ test('repository details and published lists honor account removals', async () =
   expect(await api.getTopReposForSitemap()).toEqual([repoRows[1]]);
   expect(await api.getTrendingRepos()).toEqual([repoRows[1]]);
   expect(await api.getTrendingReposByLanguage('Go')).toEqual([repoRows[1]]);
+  expect((await api.getHotCollections()).data).toEqual([repoRows[1]]);
+  expect((await api.getCollectionHistory(1, 'issues')).data).toEqual([repoRows[1]]);
+  expect((await api.getCollectionHistoryRank(1, 'issues')).data).toEqual([repoRows[1]]);
   expect((await api.getCollectionRanking(1, 'stars', 'last-28-days')).data).toEqual([repoRows[1]]);
 });

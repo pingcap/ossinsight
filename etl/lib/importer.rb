@@ -2,6 +2,7 @@ require 'open-uri'
 require 'net/http'
 require 'openssl'
 require 'zlib'
+require 'time'
 
 class Importer
   attr_reader :filename, :url, :cache_dir, :batch_at, :import_log, :events, :raw_events, :dump_dir
@@ -37,10 +38,12 @@ class Importer
   ]
 
 
-  def initialize(filename, cache_dir = nil)
+  def initialize(filename, cache_dir = nil, event_model: GithubEvent)
     unless filename.is_a?(String) && /\A\d{4}-\d{2}-\d{2}-(?:[01]?\d|2[0-3])\.json\.gz\z/.match?(filename)
       raise ArgumentError, 'An hourly GH Archive filename is required'
     end
+    Date.iso8601(filename[0, 10])
+    @event_model     = event_model
     @filename        = filename
     @cache_dir       = cache_dir || ENV['CACHE_DIR'] || Rails.root.join("cache/gharchives/").to_s
     @url             = "https://data.gharchive.org/#{filename}"
@@ -54,7 +57,7 @@ class Importer
   def run!
     import_log.update(start_download_at: Time.now)
     download!
-    return if @json_stream.nil?
+    raise IOError, "Hourly GH Archive file unavailable: #{filename}" if @json_stream.nil?
     import_log.update(end_download_at: Time.now)
     parse!
     import_log.update(start_import_at: Time.now)
@@ -184,28 +187,23 @@ class Importer
   end
 
   def import!
-    if ENV['upsert_all']
-      upsert_all
-    elsif ENV['insert_all']
-      insert_all
-    else
-      insert_all
-    end
+    ENV['upsert_all'] ? upsert_all : insert_all
   end
+
+  # Limit each transaction and release the ingestion lock between batches.
+  def insert_missing(upsert: false)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    inserted = events.each_slice(1000).sum { |batch| @event_model.append_missing(batch, upsert: upsert) }
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    skipped = events.size - inserted
+    percent = events.empty? ? 0.0 : 100.0 * skipped / events.size
+    puts format('archive %s: %d events, %d already stored or repeated (%.1f%%), inserted %d in %.1fs',
+                filename, events.size, skipped, percent, inserted, elapsed)
+  end
+
+  alias insert_all insert_missing
 
   def upsert_all
-    puts "start insert #{events.count} records into DB using upsert_all ..."
-    events.each_slice(90000) do |es|
-      puts 'bulk insert 90000 records'
-      GithubEvent.upsert_all(es)
-    end
-  end
-
-  def insert_all
-    puts "start insert #{events.count} records into DB using insert_all ..."
-    events.each_slice(90000) do |es|
-      puts 'bulk insert 90000 records'
-      GithubEvent.insert_all(es)
-    end
+    insert_missing(upsert: true)
   end
 end

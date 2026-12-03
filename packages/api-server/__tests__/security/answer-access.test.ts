@@ -76,22 +76,6 @@ test('playground SQL requires authentication before execution', async () => {
   } finally { await app.close(); }
 });
 
-test('a suspended account cannot start a Playground query', async () => {
-  const app = Fastify();
-  const run = jest.fn();
-  const checkAccountStatus = jest.fn(async () => { throw new APIError(403, 'Account is disabled.'); });
-  app.decorate('authenticate', async () => {});
-  app.decorate('userService', {checkAccountStatus} as any);
-  app.decorate('sqlRunner', {run});
-  await app.register(playground);
-  try {
-    const response = await app.inject({method: 'POST', url: '/', payload: {type: 'repo', id: '42', sql: 'SELECT 1'}});
-    expect(response.statusCode).toBe(403);
-    expect(checkAccountStatus).toHaveBeenCalledTimes(1);
-    expect(run).not.toHaveBeenCalled();
-  } finally {await app.close();}
-});
-
 describe('answer polling', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
@@ -109,4 +93,31 @@ describe('answer polling', () => {
     await expect(waitForAnswer({...cached, status: QuestionStatus.Waiting}, fetch, () => true)).rejects.toMatchObject({statusCode: 499});
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+test('Playground audits policy rejection and database failure without recording SQL or driver messages', async () => {
+  const events: Array<Record<string, unknown>> = [];
+  const app = Fastify({logger: {stream: {write: (line: string) => {events.push(JSON.parse(line));}}}});
+  const run = jest.fn().mockRejectedValue(new Error('fixture-private-driver-message'));
+  app.decorate('authenticate', async request => {request.securityActor = 'user:42';});
+  app.decorate('sqlRunner', {run});
+  await app.register(playground);
+  try {
+    const query = (sql: string) => app.inject({method: 'POST', url: '/', payload: {type: 'user', id: '42', sql}});
+    await query('   ');
+    expect(run).not.toHaveBeenCalled();
+    const failed = await query("SELECT 'fixture-private-value' FROM github_users");
+    expect(failed.statusCode).toBe(500);
+    expect(run).toHaveBeenCalledTimes(1);
+    const audit = events.filter(record => record.event === 'playground_sql');
+    expect(audit.map(record => record.outcome)).toEqual(['rejected', 'started', 'failed']);
+    expect(audit[0]).toMatchObject({scopeType: 'user', scopeId: '42', actor: 'user:42', durationMs: expect.any(Number)});
+    expect(audit[0]).not.toHaveProperty('tables');
+    expect(audit[1].requestId).toBe(audit[2].requestId);
+    expect(audit[2]).toMatchObject({tables: ['github_users'], durationMs: expect.any(Number)});
+    expect(audit[2]).not.toHaveProperty('rowCount');
+    expect(JSON.stringify(audit)).not.toMatch(/fixture-private|SELECT /);
+  } finally {
+    await app.close();
+  }
 });

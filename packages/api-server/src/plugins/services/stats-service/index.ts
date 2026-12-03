@@ -44,14 +44,14 @@ export class StatsService {
     });
   }
 
-  async addQueryStatsRecord(queryName: string, digestText: string, executedAt: Date, refresh?: boolean) {
+  async addQueryStatsRecord(queryName: string, executedAt: Date, refresh?: boolean) {
     try {
       // Skip stats queries and queries whose result read from cache.
       if (queryName === undefined || queryName.includes(STATS_QUERY_PREFIX) || refresh != true) {
         return;
       }
-      digestText = digestText.replaceAll(/\s+/g, ' ');
-      await this.queryStatsLoader.insert([queryName, digestText, executedAt]);
+      // The legacy column is NOT NULL. The catalog name identifies the query.
+      await this.queryStatsLoader.insert([queryName, '', executedAt]);
     } catch (err) {
       this.logger.error(`Failed to add query stats record for ${queryName}.`);
     }

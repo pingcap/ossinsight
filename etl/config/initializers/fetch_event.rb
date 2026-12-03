@@ -162,8 +162,9 @@ class FetchEvent
     real_events = new_events.reject{ |e| exist_event_ids.include?(e['id'].to_i) }
 
     real_events.each_slice(33) do |es|
-      EventLog.insert_all(es.map{|e| {id: e['id'], created_at: Time.now}})
-      GithubEvent.insert_all(es)
+      GithubEvent.append_missing(es) do
+        EventLog.insert_all(es.map { |event| { id: event['id'], created_at: Time.now } })
+      end
     end
     @completed_poll = true
   end

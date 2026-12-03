@@ -8,22 +8,28 @@ raise 'Fixtures must use the isolated Docker network' unless ENV.fetch('CONTAINE
 ca = '/fixtures/ca.pem'
 options = { host: 'tidb', port: 4000, username: 'root', password: '', ssl_mode: :verify_identity,
             sslca: ca, connect_timeout: 3, read_timeout: 5, write_timeout: 5 }
-client = nil
-60.times do
-  begin
-    client = Mysql2::Client.new(**options)
-    break
-  rescue Mysql2::Error
-    sleep 1
+def wait_for_fixture(options, deadline)
+  loop do
+    begin
+      return Mysql2::Client.new(**options)
+    rescue Mysql2::Error => error
+      # The two disposable TiDB servers start independently. TLS and
+      # authentication failures must still fail the actual verification.
+      raise unless [2002, 2003].include?(error.error_number)
+      raise if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+      sleep 0.5
+    end
   end
 end
-raise 'TiDB TLS readiness failed' unless client
+
+deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 60
+client = wait_for_fixture(options, deadline)
 raise 'TLS was not negotiated' if client.query("SHOW SESSION STATUS LIKE 'Ssl_cipher'").first.fetch('Value').empty?
 client.query('CREATE DATABASE ossinsight_container_test')
 client.query('CREATE TABLE ossinsight_container_test.import_probe (id BIGINT PRIMARY KEY)')
 client.close
 
-plain = Mysql2::Client.new(**options.merge(host: 'tidb-plain', ssl_mode: :disabled))
+plain = wait_for_fixture(options.merge(host: 'tidb-plain', ssl_mode: :disabled), deadline)
 plain.query('CREATE DATABASE ossinsight_container_test')
 plain.close
 

@@ -12,12 +12,9 @@ function segment(value: string | undefined): string | undefined {
   }
 }
 
-/** Query parameters that name an account, by id or by login, anywhere in this app's data routes. */
-const ACCOUNT_ID_PARAMS = new Set(['userid', 'user_id', 'ownerid', 'owner_id']);
-const ACCOUNT_LOGIN_PARAMS = new Set(['login', 'username', 'owner', 'user']);
-
 export function createSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
-  const {isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName} = accountSuppression(accounts);
+  const policy = accountSuppression(accounts);
+  const {isSuppressedLogin, isSuppressedAccountId} = policy;
 
   /**
    * Classifies a request that would show a suppressed account.
@@ -53,17 +50,15 @@ export function createSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
 
     if (first === 'q' || first === 'gh' || first === 'api') {
       for (const [key, value] of searchParams.entries()) {
-        const name = key.toLowerCase();
-        if (ACCOUNT_ID_PARAMS.has(name) && isSuppressedAccountId(value)) return 'data';
-        if (ACCOUNT_LOGIN_PARAMS.has(name) && isSuppressedLogin(value)) return 'data';
+        if (policy.hasSuppressedParameter({[key]: value})) return 'data';
       }
     }
 
     return null;
   }
 
-  return { isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, suppressedRequestKind };
+  return {...policy, suppressedRequestKind};
 }
 
-export const { isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, suppressedRequestKind } =
+export const { isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows, suppressedRequestKind } =
   createSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));

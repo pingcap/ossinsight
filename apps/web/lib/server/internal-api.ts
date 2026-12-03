@@ -397,7 +397,8 @@ export async function searchCollections(
   options: CollectionSearchOptions = {},
   signal?: AbortSignal,
 ): Promise<CollectionSearchResult> {
-  const keyword = options.keyword?.trim() ?? '';
+  const keyword = normalizeSearchKeyword(options.keyword ?? '', 'collection');
+  if (keyword === null) throw new APIError('Invalid search term.', 400);
   const page = normalizePositiveInteger(options.page, 1);
   const pageSize = clamp(normalizePositiveInteger(options.pageSize, 20), 1, 100);
   const sort = normalizeCollectionSort(options.sort);
@@ -408,10 +409,10 @@ export async function searchCollections(
     FROM collections c
     WHERE c.deleted_at IS NULL
       AND c.public = 1
-      AND (:keyword = '' OR LOWER(c.name) LIKE CONCAT('%', LOWER(:keyword), '%'))
+      AND (:term = '' OR LOWER(c.name) LIKE CONCAT('%', LOWER(:term), '%') ESCAPE '!')
   `;
   const params = {
-    keyword,
+    term: literalLikePrefix(keyword),
     limit: pageSize,
     offset,
   };
@@ -459,8 +460,13 @@ export async function searchCollections(
   };
 }
 
+async function runCollectionRepoQuery(name: string, params: URLSearchParams, signal?: AbortSignal) {
+  const result = await runQuery(name, params, signal);
+  return {...result, data: result.data.filter((row: {repo_name?: string}) => !isSuppressedRepoName(row.repo_name))};
+}
+
 export async function getHotCollections(signal?: AbortSignal) {
-  return runQuery('recent-hot-collections', new URLSearchParams(), signal);
+  return runCollectionRepoQuery('recent-hot-collections', new URLSearchParams(), signal);
 }
 
 export async function listCollectionPreviewRepos(
@@ -531,8 +537,7 @@ export async function getCollectionRanking(
   range: CollectionRankRange,
   signal?: AbortSignal,
 ) {
-  const result = await runQuery(getCollectionRankingQueryName(metric, range), toCollectionSearchParams(collectionId), signal);
-  return {...result, data: result.data.filter((row: {repo_name?: string}) => !isSuppressedRepoName(row.repo_name))};
+  return runCollectionRepoQuery(getCollectionRankingQueryName(metric, range), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionRanking(
@@ -549,7 +554,7 @@ export async function getCollectionHistory(
   metric: CollectionMetric,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionHistoryQueryName(metric), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionHistoryQueryName(metric), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionHistory(
@@ -565,7 +570,7 @@ export async function getCollectionHistoryRank(
   metric: CollectionMetric,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionHistoryRankQueryName(metric), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionHistoryRankQueryName(metric), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionHistoryRank(

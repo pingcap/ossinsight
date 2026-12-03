@@ -1,6 +1,7 @@
+import {auditedDocsGet, cachedDocument} from '@/lib/route-audit';
 import { getBlogPosts } from '@/lib/content';
 
-export const revalidate = 3600;
+export const dynamic = 'force-dynamic';
 
 const SITE_URL = process.env.SITE_URL || 'https://ossinsight.io';
 
@@ -13,7 +14,7 @@ function escapeXml(text: string): string {
     .replace(/'/g, '&apos;');
 }
 
-export async function GET() {
+const documentText = cachedDocument(async () => {
   const posts = await getBlogPosts();
 
   const items = posts
@@ -30,7 +31,7 @@ export async function GET() {
     })
     .join('\n');
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>OSSInsight Blog</title>
@@ -41,10 +42,12 @@ export async function GET() {
 ${items}
   </channel>
 </rss>`;
+}, 60 * 60 * 1000);
 
-  return new Response(xml, {
+export const GET = auditedDocsGet('/blog/feed.xml', async () => {
+  return new Response(await documentText(), {
     headers: {
       'Content-Type': 'application/rss+xml; charset=utf-8',
     },
   });
-}
+});

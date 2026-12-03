@@ -2,6 +2,9 @@ import { resolve } from "path";
 
 export const DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME = 'explorer-generate-answer';
 
+export const MAX_PLAYGROUND_DAILY_QUESTIONS = 10000;
+export const MAX_EXPLORER_HOURLY_QUESTIONS = 10000;
+
 export const APIServerEnvSchema = {
   type: 'object',
   required: [ 'DATABASE_URL', 'REDIS_URL', 'GITHUB_ACCESS_TOKENS' ],
@@ -40,7 +43,10 @@ export const APIServerEnvSchema = {
       type: 'string',
     },
     PLAYGROUND_DAILY_QUESTIONS_LIMIT: {
-      type: 'number',
+      description: 'Daily SQL generation allowance per account. Zero disables generation for all accounts.',
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_PLAYGROUND_DAILY_QUESTIONS,
       default: 30
     },
     PLAYGROUND_QUERY_SQL_TIMEOUT: {type: 'integer', minimum: 1, maximum: 60000, default: 30000},
@@ -49,7 +55,10 @@ export const APIServerEnvSchema = {
       default: DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME,
     },
     EXPLORER_USER_MAX_QUESTIONS_PER_HOUR: {
-      type: 'number',
+      description: 'Maximum new Explorer questions per account in a rolling hour. Zero disables new questions for ordinary accounts.',
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_EXPLORER_HOURLY_QUESTIONS,
       default: 15
     },
     EXPLORER_USER_MAX_QUESTIONS_ON_GOING: {
@@ -100,9 +109,8 @@ export const APIServerEnvSchema = {
       minimum: 1,
       maximum: 100000,
       default: 600
-    }
+    },
+    GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 5},
+    GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 20}
   },
-  // We need additional undocumented env
-  // - for playground:
-  //   - PLAYGROUND_SESSION_<KEY>=<VALUE>
 };
