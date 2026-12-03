@@ -13,11 +13,55 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {hasExplorerPermission} from '../../src/utils/explorer-permissions';
 import {PlaygroundService} from '../../src/plugins/services/playground-service';
+import {ExplorerService} from '../../src/plugins/services/explorer-service';
+import {RefreshBudget} from '../../src/plugins/services/explorer-service/refresh-budget';
+import refreshHandler from '../../src/routes/explorer/questions/recommend/batchRefresh';
+import {randomUUID} from 'node:crypto';
+import Redis from 'ioredis';
+import {DateTime} from 'luxon';
+import CacheBuilder from '../../src/core/cache/CacheBuilder';
+import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
+import {GithubService, UserType} from '../../src/plugins/services/github-service';
+import {consumeGithubSearchQuota} from '../../src/utils/public-quota';
 
 let pool: Pool;
 beforeAll(async () => {await bootstrapTestDatabase();pool = createPool(getTestDatabase().url());});
 afterAll(async () => {await pool?.end();await releaseTestDatabase();});
 const log = pino({enabled: false});
+
+test('GitHub search shares a miss budget across API replicas and leaves shared cache rows intact', async () => {
+  const prefix = randomUUID();
+  const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix});
+  const executor = {graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()}))};
+  const makeService = () => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3));
+  const first = makeService(), second = makeService();
+  const sharedKey = prefix + ':gh:public:v2:gh:search_repos:existing';
+  const sharedWrite = jest.spyOn(NormalTableCacheProvider.prototype, 'set');
+  try {
+    await pool.query('INSERT INTO cache(cache_key,cache_value,expires) VALUES(?,?,300)', [
+      sharedKey, JSON.stringify({finishedAt: DateTime.now().toISO(), data: []}),
+    ]);
+    await first.searchRepos('existing', 'one');
+    expect(executor.graphql).not.toHaveBeenCalled();
+    await first.searchRepos('sample', 'one');
+    await first.searchRepos('sample', 'one');
+    await second.searchUsers('person', UserType.USER, 'one');
+    await expect(first.searchUsers('group', UserType.ORG, 'one')).rejects.toMatchObject({statusCode: 429});
+    const reservations = await Promise.allSettled([
+      first.searchRepos('first', 'two'), second.searchRepos('second', 'three'),
+    ]);
+    expect(reservations.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(reservations.find(result => result.status === 'rejected')).toMatchObject({reason: {statusCode: 429}});
+    expect(executor.graphql).toHaveBeenCalledTimes(3);
+    expect(sharedWrite).not.toHaveBeenCalled();
+    const [rows] = await pool.query('SELECT cache_key FROM cache WHERE cache_key LIKE ?', [prefix + ':%']);
+    expect(rows).toEqual([{cache_key: sharedKey}]);
+  } finally {
+    sharedWrite.mockRestore();
+    await redis.quit();
+  }
+});
 
 test('strict TiDB preserves 99 good audit rows when one oversized origin poisons their batch', async () => {
   const [mode]: any = await pool.query('SELECT @@sql_mode AS mode');
@@ -144,7 +188,18 @@ test('Explorer curation and extended model quota can be granted and revoked inde
   const database = getTestDatabase();
   const admin = await createConnection(`${database.rootUrl()}/${database.database}`);
   const playground = new PlaygroundService(pool);
+  const app = Fastify();
+  const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: randomUUID()});
+  const explorer = new ExplorerService(app.log, pool, {} as any, {} as any, {} as any, {} as any,
+    undefined, new RefreshBudget(redis));
+  const refresh = jest.spyOn(explorer, 'refreshRecommendQuestions');
+  let actor = 71003;
   try {
+    app.decorate('authenticate', async () => {});
+    app.decorate('userService', {getUserIdOrCreate: async () => actor} as any);
+    app.decorate('explorerService', explorer);
+    await app.register(refreshHandler, {prefix: '/refresh'});
+    const submit = () => app.inject({method: 'POST', url: '/refresh'});
     await admin.query('INSERT INTO explorer_trusted_users VALUES (71005)');
     await admin.query("GRANT SELECT ON ??.explorer_user_permissions TO 'executoruser'@'%'", [database.database]);
     await admin.query('INSERT INTO explorer_user_permissions (user_id, permission) VALUES ?', [[
@@ -158,10 +213,30 @@ test('Explorer curation and extended model quota can be granted and revoked inde
       await expect(hasExplorerPermission(pool, userId, 'curate_questions')).resolves.toBe(curation);
       await expect(playground.hasExtendedModelQuota(userId)).resolves.toBe(extendedQuota);
     }
+    // A quota-only actor cannot reserve the shared batch. Both curators see the same result.
+    expect((await submit()).statusCode).toBe(403);
+    expect(refresh).not.toHaveBeenCalled();
+    actor = 71002;
+    const first = await submit();
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({status: 'started'});
+    const admitted = await refresh.mock.results[0].value;
+    if (!('completion' in admitted)) throw new Error('Missing refresh completion');
+    await admitted.completion;
+    actor = 71004;
+    const replay = await submit();
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({batchJobId: first.json().batchJobId, status: 'completed'});
     await admin.query('DELETE FROM explorer_user_permissions WHERE user_id = ? AND permission = ?', [71004, 'curate_questions']);
     await expect(hasExplorerPermission(pool, 71004, 'curate_questions')).resolves.toBe(false);
     await expect(playground.hasExtendedModelQuota(71004)).resolves.toBe(true);
+    expect((await submit()).statusCode).toBe(403);
+    actor = 71005;
+    expect((await submit()).statusCode).toBe(403);
+    expect(refresh).toHaveBeenCalledTimes(2);
   } finally {
+    await app.close();
+    await redis.quit();
     await admin.end();
   }
 });

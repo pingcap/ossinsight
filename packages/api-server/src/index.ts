@@ -33,5 +33,6 @@ export {
   openaiAPITimer,
   openaiAPICounter
 } from './metrics';
+export {auditOperatorMetrics} from './utils/http/operator-metrics-audit';
 export {authenticateOperatorToken, createOperatorAuthenticator, operationsCredentials} from './utils/http/operator-auth';
 export {serviceLogPrivacy} from './utils/log-privacy';

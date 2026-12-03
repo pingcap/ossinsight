@@ -85,7 +85,10 @@ SQL Playground uses a 30,000 ms default server statement limit and client timeou
 `PLAYGROUND_QUERY_SQL_TIMEOUT` accepts an integer from 1 to 60,000 milliseconds;
 invalid or zero values prevent startup. The legacy
 `PLAYGROUND_SESSION_max_execution_time` is accepted when the new setting is absent,
-with the same bounds. Other `PLAYGROUND_SESSION_*` values cannot disable the limit.
+with the same bounds and a case-insensitive variable suffix. Conflicting legacy
+aliases require an explicit timeout. Other `PLAYGROUND_SESSION_*` settings stop
+API startup. Before upgrading, remove those variables from the API deployment and
+move any required database defaults to the database administrator’s configuration.
 Explorer workers keep their bounded `EXPLORER_QUERY_SQL_TIMEOUT` setting. Smaller
 per-query timeouts apply to the server and client, including shadow connections;
 timed-out client connections are destroyed. TiDB enforces server deadlines with
@@ -105,6 +108,16 @@ only the actual reverse-proxy networks; HTTP and sockets use the same trust boun
 Export this setting in the process manager environment before starting the API;
 the server options are read before the application loads its `.env` file.
 The production start command passes `--options` to apply this trust policy.
+
+Public GitHub repository, user and organization searches read existing shared
+results and keep new results in the short-lived, bounded request cache. Before a
+cache miss calls GitHub, Redis limits these three routes together to five misses
+per source IP per minute and 20 across the deployment. Set
+`GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE` and `GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE`
+to tune those limits. Cache hits and curated suggestions use no upstream search
+budget. A rejected miss returns HTTP 429 with a retry interval. A quota service
+failure returns HTTP 503. Review historical shared cache rows separately under
+the deployment's retention policy.
 
 CORS configuration now lists exact origins. Public consumers receive no credentialed
 access. Localhost is enabled only in development. For a trusted preview, explicitly
@@ -211,6 +224,16 @@ service-level audit events with the verified numeric user ID, request ID, target
 action and outcome. Background refresh items retain the same actor/request
 context and a batch ID; partial failures are recorded as failures. Tag audit
 records contain bounded numeric tag IDs, never question text or raw exceptions.
+
+The curator-only Explorer recommendation refresh admits one batch across API replicas
+sharing Redis. An accepted request returns HTTP 200 with its batch ID and
+`started`. Concurrent requests receive 409. For one hour after completion or
+partial failure, retries return the previous batch ID and outcome. Each batch
+selects at most 20 published titles and prepares one at a time. Each attempt
+spends one shared credit, including failed attempts. Interactive SQL jobs are
+scheduled ahead of waiting refresh jobs in both queues. A crashed API process
+stops renewing its reservation, which expires after one hour. An unavailable
+budget prevents new work. Already dispatched work may finish independently.
 
 ### Runtime dependency maintenance
 

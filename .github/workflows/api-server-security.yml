@@ -28,6 +28,7 @@ on:
       - 'apps/docs/legacy-content/docs/**'
       - 'configs/pipelines/**'
       - 'configs/queries/**'
+      - 'configs/data-quality/**'
       - 'configs/allowed-origins.yaml'
       - 'apps/web/lib/request-policy.ts'
       - 'apps/web/lib/budget-failure.ts'
@@ -74,6 +75,7 @@ on:
       - 'apps/docs/legacy-content/docs/**'
       - 'configs/pipelines/**'
       - 'configs/queries/**'
+      - 'configs/data-quality/**'
       - 'configs/allowed-origins.yaml'
       - 'apps/web/lib/request-policy.ts'
       - 'apps/web/lib/budget-failure.ts'
@@ -128,16 +130,16 @@ jobs:
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
       - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs
-      - name: Verify Explorer cache and recommendation identities
+      - name: Verify Explorer cache, recommendation identities and refresh budget
         env:
           NODE_OPTIONS: --experimental-vm-modules
         working-directory: packages/api-server
-        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts
+        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts __tests__/core/explorer-refresh-budget.ts
       - name: Verify TiDB execution and database grants
         env:
           NODE_OPTIONS: --experimental-vm-modules
         working-directory: packages/api-server
-        run: pnpm exec jest --maxWorkers=12 --runTestsByPath __tests__/core/executor/query-executor/TiDBPlaygroundQueryExecutor.ts __tests__/worker/queue-worker.ts __tests__/core/email-rekey.ts __tests__/core/app-startup.ts __tests__/core/public-abuse.ts __tests__/core/named-query-budgets.ts __tests__/core/contribution-rank.ts __tests__/core/account-registration.ts __tests__/core/playground-account-filter.ts __tests__/core/request-log-retention.ts
+        run: pnpm exec jest --maxWorkers=12 --runTestsByPath __tests__/core/executor/query-executor/TiDBPlaygroundQueryExecutor.ts __tests__/worker/queue-worker.ts __tests__/core/email-rekey.ts __tests__/core/app-startup.ts __tests__/core/public-abuse.ts __tests__/core/named-query-budgets.ts __tests__/core/contribution-rank.ts __tests__/core/account-registration.ts __tests__/core/playground-account-filter.ts __tests__/core/request-log-retention.ts __tests__/plugins/services/repo-service.ts
 
   containers:
     runs-on: ubuntu-latest
