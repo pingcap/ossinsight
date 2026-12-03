@@ -1,8 +1,9 @@
 import {createServer, type Server} from 'node:http';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
-import {existsSync} from 'node:fs';
-import {join} from 'node:path';
+import {readdirSync} from 'node:fs';
+import {join, posix, sep} from 'node:path';
+import {normalizeAppPath} from 'next/dist/shared/lib/router/utils/app-paths';
 import {fillMetadataSegment} from 'next/dist/lib/metadata/get-metadata-route';
 import {NextRequest} from 'next/server';
 import {proxy} from '../../proxy';
@@ -33,6 +34,8 @@ test('admitted analytics pages record a generated ID and reviewed resource field
   expect(record).toMatchObject({event: 'web_page_admitted', actor: 'public', route: '/analyze/:owner/:repo',
     resource: '/analyze/pingcap/tidb', method: 'GET', sourceIP: '192.0.2.5', requestId: response.headers.get('X-Request-Id')});
   expect(record.requestId).toMatch(/^[a-f0-9-]{36}$/);
+  const next = await proxy(request);
+  expect(next.headers.get('X-Request-Id')).not.toBe(record.requestId);
   expect(record).not.toHaveProperty('statusCode');
   expect(JSON.stringify(record)).not.toContain('fixture-private');
 });
@@ -47,32 +50,47 @@ test('cacheable page paths are recognized and unrelated paths produce no page ev
   }
 });
 
-test('data-backed metadata URLs emitted by Next carry their own audit identity', async () => {
+// These informational pages and bundled illustrations do not load analytics.
+const informationalRenderers = new Set([
+  'data/page.tsx', 'privacy/page.tsx', 'explore/page.tsx',
+  'opengraph-image.tsx', 'explore/opengraph-image.tsx',
+]);
+const renderers = readdirSync(join(__dirname, '../../app'), {recursive: true, encoding: 'utf8'})
+  .map(file => file.split(sep).join('/'))
+  .filter(file => !file.split('/').some(part => part.startsWith('_')))
+  .filter(file => /(?:^|\/)(?:page|opengraph-image|twitter-image)\.(?:tsx?|mdx)$/.test(file))
+  .sort();
+
+test.each(renderers)('%s has reviewed analytics audit coverage', async file => {
   const log = jest.spyOn(console, 'info').mockImplementation(() => {});
-  const groups = [
-    {parent: '/analyze/(org)/[owner]', params: {owner: 'acme'}},
-    {parent: '/analyze/(repo)/[owner]/[repo]', params: {owner: 'acme', repo: 'demo'}},
-    {parent: '/analyze-user/[login]', params: {login: 'reader'}},
-    {parent: '/collections/[slug]', params: {slug: 'web-frameworks'}},
-    {parent: '/compare/[owner1]/[repo1]/[owner2]/[repo2]',
-      params: {owner1: 'acme', repo1: 'one', owner2: 'others', repo2: 'two'}},
-  ];
-  const ids = new Set<string>();
-  for (const {parent, params} of groups) {
-    for (const name of ['opengraph-image', 'twitter-image']) {
-      if (!existsSync(join(__dirname, '../../app', parent, name + '.tsx'))) continue;
-      const pathname = fillMetadataSegment(parent, params, name, false);
-      const response = await proxy(new NextRequest('https://web.invalid' + pathname + '?v=private-fixture', {method: 'HEAD'}));
-      const record = JSON.parse(log.mock.calls.at(-1)![0]);
-      expect(record).toMatchObject({event: 'web_page_admitted', surface: 'social_image', resource: pathname,
-        method: 'HEAD', requestId: response.headers.get('X-Request-Id')});
-      expect(record.route).not.toContain('acme');
-      expect(JSON.stringify(record)).not.toContain('private-fixture');
-      ids.add(record.requestId);
-    }
+  const parent = posix.dirname('/' + file);
+  const name = posix.parse(file).name;
+  const params = Object.fromEntries(Array.from(parent.matchAll(/\[([a-zA-Z0-9_]+)\]/g),
+    ([, key]) => [key, 'sample-' + key.toLowerCase()]));
+  const pathname = name === 'page'
+    ? normalizeAppPath('/' + file.slice(0, -posix.extname(file).length)).replace(/\[([^\]]+)\]/g, (_, key) => params[key])
+    : fillMetadataSegment(parent, params, name, false);
+  if (informationalRenderers.has(file)) {
+    expect(analyticsPage(pathname)).toBeUndefined();
+    return;
   }
-  expect(ids.size).toBe(9);
-  expect(log).toHaveBeenCalledTimes(9);
+
+  const response = await proxy(new NextRequest('https://web.invalid' + pathname + '?v=private-fixture', {
+    method: 'HEAD', headers: {'x-forwarded-for': '192.0.2.5'},
+  }));
+  expect(log).toHaveBeenCalledTimes(1);
+  const record = JSON.parse(log.mock.calls[0][0]);
+  expect(record).toMatchObject({event: 'web_page_admitted', surface: name === 'page' ? 'page' : 'social_image',
+    method: 'HEAD', sourceIP: '192.0.2.5', requestId: response.headers.get('X-Request-Id')});
+  expect(record.requestId).toMatch(/^[a-f0-9-]{36}$/);
+  // A new static route must not silently inherit a sibling's dynamic resource policy.
+  const values = new Set(Object.values(params));
+  expect(record.route.replace(/:[^/]+/g, '*')).toBe(pathname.split('/').map(part => values.has(part) ? '*' : part).join('/'));
+  if (name !== 'page') expect(record.resource).toBe(pathname);
+  expect(JSON.stringify(record)).not.toContain('private-fixture');
+});
+
+test('metadata routes keep ordinary repository names and private values distinct', () => {
   expect(analyticsPage('/analyze/acme/opengraph-image-tool')?.surface).toBe('page');
   expect(analyticsPage('/opengraph-image')).toBeUndefined();
   expect(analyticsPage('/explore/opengraph-image')).toBeUndefined();
