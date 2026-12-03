@@ -1,8 +1,10 @@
 import {createHash} from 'node:crypto';
+import type {MySQLPromisePool} from '@fastify/mysql';
+import type {RowDataPacket} from 'mysql2';
 import type Redis from 'ioredis';
 import {APIError} from '../../../utils/error';
 import {consumeGithubSearchQuota} from '../../../utils/public-quota';
-import {accountSuppression, isGitHubLogin, isGitHubOwner, isGitHubRepository, parseSuppressedAccounts} from '@ossinsight/types';
+import {repositoryOwnersSQL, visibleRecommendations, type RepositoryOwnerRow, accountSuppression, isGitHubLogin, isGitHubOwner, isGitHubRepository, parseSuppressedAccounts} from '@ossinsight/types';
 import fp from "fastify-plugin";
 import "./index";
 import fs from "fs";
@@ -51,7 +53,7 @@ export default fp(async (app) => {
     app.config.CONFIGS_PATH,
     identity => consumeGithubSearchQuota(app.redis, identity,
       app.config.GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE, app.config.GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE),
-    app.redis,
+    app.redis, app.mysql,
   ));
 }, {
   name: '@ossinsight/github-service',
@@ -59,6 +61,7 @@ export default fp(async (app) => {
     '@ossinsight/octokit-executor',
     '@ossinsight/cache-builder',
     '@ossinsight/redis',
+    '@ossinsight/tidb',
   ]
 });
 
@@ -86,6 +89,11 @@ export class GithubService {
                 ...on Repository {
                     id: databaseId 
                     fullName: nameWithOwner 
+                    owner {
+                      login
+                      ... on User { id: databaseId }
+                      ... on Organization { id: databaseId }
+                    }
                     visibility
                     defaultBranchRef {
                       name
@@ -123,6 +131,7 @@ export class GithubService {
     readonly configsPath: string,
     private readonly admitGithubRequest: (identity: string) => Promise<void>,
     private readonly missCache: Pick<Redis, 'get' | 'set'>,
+    private readonly db: Pick<MySQLPromisePool, 'query'>,
   ) {
     const recommendRepos1File = path.join(this.configsPath, 'search/recommend/repos/list-1.json');
     this.DEFAULT_RECOMMEND_REPO_LIST_1 = this.loadRecommendReposFromFile(recommendRepos1File);
@@ -308,17 +317,18 @@ export class GithubService {
     }
 
     const apiLabel = "search_repos";
-    const cacheKey = `gh:${apiLabel}:${keyword}`;
+    const cacheKey = `gh:${apiLabel}:with-owner:${keyword}`;
     const cache = this.buildPublicCache(
       cacheKey, this.SEARCH_NODES_CACHE_HOURS,
       data => (Array.isArray(data) ? data : []).filter(node => node?.visibility === 'PUBLIC' &&
-        Number.isSafeInteger(node.id) && node.id > 0 && typeof node.fullName === 'string' && !this.suppression.isSuppressedRepoName(node.fullName)).slice(0, 10).map(node => ({
+        Number.isSafeInteger(node.id) && node.id > 0 && typeof node.fullName === 'string' && this.suppression.isVisibleRepository(node.fullName, node.owner?.id, node.owner?.login)).slice(0, 10).map(node => ({
         id: node.id, fullName: node.fullName, visibility: 'PUBLIC',
+        owner: {id: node.owner?.id, login: node.owner?.login},
         defaultBranchRef: typeof node.defaultBranchRef?.name === 'string' ? {name: node.defaultBranchRef.name} : null,
       })), 'request'
     );
 
-    return cache.load(async () => {
+    const result = await cache.load(async () => {
       await this.admitGithubRequest(identity);
       const variables = {
         q: `"${keyword}" in:name is:public`
@@ -328,6 +338,7 @@ export class GithubService {
         return res?.search?.nodes || [];
       });
     });
+    return {...result, data: result.data.map(({owner, ...item}: {owner: unknown}) => item)};
   }
 
   async searchUsers(keyword: string, type: UserType, identity = 'unknown') {
@@ -378,10 +389,16 @@ export class GithubService {
       repos = this.DEFAULT_RECOMMEND_REPO_LIST_2;
     }
 
+    if (this.suppression.hasSuppressedAccounts && repos.length) {
+      const [owners] = await this.db.query<(RowDataPacket & RepositoryOwnerRow)[]>(
+        repositoryOwnersSQL(repos.length), repos.map(repo => repo.id));
+      repos = visibleRecommendations(repos, owners, this.suppression);
+    }
+
     return {
       requestedAt: DateTime.now(),
       finishedAt: DateTime.now(),
-      data: repos.filter(repo => !this.suppression.isSuppressedRepoName(repo.fullName))
+      data: repos
     };
   }
 

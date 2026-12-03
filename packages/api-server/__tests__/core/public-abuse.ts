@@ -16,7 +16,7 @@ import Redis from 'ioredis';
 import {DateTime} from 'luxon';
 import CacheBuilder from '../../src/core/cache/CacheBuilder';
 import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
-import {GithubService, UserType} from '../../src/plugins/services/github-service';
+import {GithubService, RECOMMEND_REPO_LIST_1_KEYWORD, UserType} from '../../src/plugins/services/github-service';
 import {proxyGet} from '../../src/utils/endpoint';
 import {APIError} from '../../src/utils/error';
 import {errorHandler} from '../../src/utils/http/error-handler';
@@ -33,9 +33,9 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
   const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix});
   const executor = {graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()}))};
   const makeService = () => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
-    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis);
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis, pool);
   const first = makeService(), second = makeService();
-  const sharedKey = prefix + ':gh:public:v2:gh:search_repos:existing';
+  const sharedKey = prefix + ':gh:public:v2:gh:search_repos:with-owner:existing';
   const sharedWrite = jest.spyOn(NormalTableCacheProvider.prototype, 'set');
   try {
     await pool.query('INSERT INTO cache(cache_key,cache_value,expires) VALUES(?,?,300)', [
@@ -71,7 +71,7 @@ test('API replicas share short-lived entity misses and one upstream allowance wi
     graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()})),
   };
   const make = (redis: Redis) => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
-    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis);
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis, pool);
   const first = make(firstRedis), second = make(secondRedis);
   try {
     executor.request.mockRejectedValueOnce(new APIError(404, 'GitHub resource not found.'));
@@ -95,6 +95,29 @@ test('API replicas share short-lived entity misses and one upstream allowance wi
     expect(rows).toEqual([]);
   } finally {
     await Promise.all([firstRedis.quit(), secondRedis.quit()]);
+  }
+});
+
+test('curated repository suggestions resolve current ownership in the database before publication', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'former-login:66001';
+  const config = resolve(__dirname, '../../../../configs');
+  try {
+    const recommendations: {id: number; fullName: string}[] = JSON.parse(await readFile(
+      resolve(config, 'search/recommend/repos/list-1.json'), 'utf8'));
+    const [renamed, transferred, deleted] = recommendations;
+    await pool.query('INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org,is_deleted) VALUES ?', [[
+      [renamed.id, 'renamed/fixture', 66001, 'renamed', 1, 0],
+      [transferred.id, 'visible/new-name', 66002, 'visible', 1, 0],
+      [deleted.id, 'gone/fixture', 66003, 'gone', 0, 1],
+    ]]);
+    const service = new GithubService(log, {} as any, {} as any, config, async () => {}, {} as any, pool);
+    expect((await service.searchRepos(RECOMMEND_REPO_LIST_1_KEYWORD)).data).toEqual([
+      {id: transferred.id, fullName: 'visible/new-name'},
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
   }
 });
 

@@ -33,8 +33,9 @@ function harness(nodes: any[] = [], repository: any = publicRepo) {
   const absent = new Map<string, string>();
   const missCache = {get: jest.fn(async (key: string) => absent.get(key) ?? null),
     set: jest.fn(async (key: string, value: string) => { absent.set(key, value); return 'OK'; })};
-  const service = new GithubService(log, executor as any, builder as any, path.resolve(__dirname, '../../../../configs'), admitSearch, missCache as any);
-  return {service, executor, builder, entries, admitSearch, missCache};
+  const db = {query: jest.fn(async () => [[]])};
+  const service = new GithubService(log, executor as any, builder as any, path.resolve(__dirname, '../../../../configs'), admitSearch, missCache as any, db as any);
+  return {service, executor, builder, entries, admitSearch, missCache, db};
 }
 
 describe.each([['repos', reposRoute], ['users', usersRoute], ['organizations', organizationsRoute]])('%s search route', (_label, route) => {
@@ -98,7 +99,7 @@ test('public metadata preserves display fields but drops viewer permissions, pri
 test('private and nonexistent repositories have indistinguishable HTTP responses', async () => {
   const responses = [];
   for (const failure of [null, {status: 404}, {response: {status: 404}}]) {
-    const {builder, entries, missCache} = harness();
+    const {builder, entries, missCache, db} = harness();
     const executor = new OctokitExecutor(log, [suffix]);
     const client = {log, rest: {repos: {get: async () => {
       if (failure) throw Object.assign(new Error('private upstream details'), failure);
@@ -107,7 +108,7 @@ test('private and nonexistent repositories have indistinguishable HTTP responses
     (executor as any).octokitPool = {acquire: async () => client, release: jest.fn()};
     const app = Fastify();
     app.setErrorHandler(errorHandler);
-    app.decorate('githubService', new GithubService(log, executor, builder as any, path.resolve(__dirname, '../../../../configs'), async () => {}, missCache as any));
+    app.decorate('githubService', new GithubService(log, executor, builder as any, path.resolve(__dirname, '../../../../configs'), async () => {}, missCache as any, db as any));
     await app.register(repositoryRoute, {prefix: '/:owner/:repo'});
     try {
       const response = await app.inject('/owner/hidden/');
@@ -180,7 +181,8 @@ test('account removal is checked for cached owners, live profiles, search and re
       {id: 77, login: 'renamed', visibility: 'PUBLIC', fullName: 'removed/example'},
       {id: 78, login: 'visible', visibility: 'PUBLIC', fullName: 'visible/example'},
     ];
-    const {service, entries, executor} = harness(nodes, {login: 'renamed', id: 77});
+    const {service, entries, executor, db} = harness(nodes.map(node => ({...node, owner: {id: node.id, login: node.login}})), {login: 'renamed', id: 77});
+    db.query.mockResolvedValue([nodes.map(node => ({...node, ownerId: node.id, ownerLogin: node.login}))] as any);
     const cached = {...publicRepo, owner: {login: 'renamed', id: 77}};
     entries.set('gh:public:v2:gh:get_repo_by_id:5', envelope(cached));
     await expect(service.getRepoByID(5)).rejects.toMatchObject({statusCode: 404});
@@ -282,4 +284,26 @@ test('unavailable cache and exhausted allowances stop new upstream requests', as
   await expect(service.getUserByUsername('example')).rejects.toMatchObject({statusCode: 429});
   expect(executor.request).not.toHaveBeenCalled();
   expect(missCache.set).not.toHaveBeenCalled();
+});
+
+test('repository search rechecks numeric owners on cache hits and omits owner evidence from its response', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'previous-login:77';
+  try {
+    const visible = {id: 3, fullName: 'example/public', visibility: 'PUBLIC', owner: {id: 3, login: 'example'}};
+    const renamed = {id: 4, fullName: 'renamed/public', visibility: 'PUBLIC', owner: {id: 77, login: 'renamed'}};
+    const missing = {id: 5, fullName: 'unknown/public', visibility: 'PUBLIC'};
+    const {service, entries, executor} = harness([renamed, missing, visible]);
+    const expected = [{id: 3, fullName: visible.fullName, visibility: 'PUBLIC', defaultBranchRef: null}];
+    expect((await service.searchRepos('sample')).data).toEqual(expected);
+    expect(executor.graphql.mock.calls[0][1]).toMatch(/owner\s*\{\s*login\s*\.\.\. on User \{ id: databaseId \}\s*\.\.\. on Organization \{ id: databaseId \}/);
+    const stored = [...entries.values()][0];
+    expect(stored.data[0].owner).toEqual(visible.owner);
+    stored.data.push(renamed, missing);
+    expect((await service.searchRepos('sample')).data).toEqual(expected);
+    expect(executor.graphql).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
+  }
 });

@@ -60,7 +60,7 @@ export function createSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
   return {...policy, suppressedRequestKind};
 }
 
-export const { isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows, suppressedRequestKind } =
+export const { hasSuppressedAccounts, isVisibleRepository, isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows, suppressedRequestKind } =
   createSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
 
 /** These handlers check the account before returning data or contacting an avatar provider. */

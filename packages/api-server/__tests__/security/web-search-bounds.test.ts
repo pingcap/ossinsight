@@ -106,7 +106,10 @@ test('repository details and published lists honor account removals', async () =
     '@/lib/github-search/recommend/repos-list-1.json': repoRows.map((row, id) => ({id, fullName: row.repo_name})),
     '@/lib/data-service/query': {
       executeOneRow: async () => ({owner_id: 77, owner_login: 'renamed', full_name: 'renamed/repo'}),
-      executeRows: async () => ({rows: repoRows}),
+      executeRows: async (sql: string) => ({rows: sql.includes('repo_id IN') ? [
+        {id: 0, fullName: 'renamed/repo', ownerId: 77, ownerLogin: 'renamed'},
+        {id: 1, fullName: 'visible/repo', ownerId: 78, ownerLogin: 'visible'},
+      ] : repoRows}),
     },
     '@/lib/collections': {
       getCollectionRankingQueryName: () => 'fixture-ranking',
@@ -128,4 +131,27 @@ test('repository details and published lists honor account removals', async () =
   expect((await api.getCollectionHistory(1, 'issues')).data).toEqual([repoRows[1]]);
   expect((await api.getCollectionHistoryRank(1, 'issues')).data).toEqual([repoRows[1]]);
   expect((await api.getCollectionRanking(1, 'stars', 'last-28-days')).data).toEqual([repoRows[1]]);
+});
+
+test('web search checks owner IDs, logins and names on both live and recommended results', async () => {
+  const policy = suppressedProfiles.createSuppression([{login: 'previous-login', id: 77}]);
+  const rows = [
+    {id: 10, fullName: 'renamed/one', ownerId: 77, ownerLogin: 'renamed'},
+    {id: 11, fullName: 'stale/two', ownerId: 90, ownerLogin: 'previous-login'},
+    {id: 12, fullName: 'example/three', ownerId: 91, ownerLogin: 'example'},
+    {id: 13, fullName: 'unknown/four'},
+  ];
+  const read = jest.fn(async (_sql: string, _params: unknown) => ({rows}));
+  const {api} = harness(policy, {
+    '@/lib/github-search/recommend/repos-list-1.json': [
+      {id: 19, fullName: 'missing/gone'}, ...rows.map(row => ({id: row.id, fullName: 'old/name'})),
+    ],
+    '@/lib/data-service/query': {executeRows: read},
+  });
+  const expected = [{id: 12, fullName: 'example/three', defaultBranchRef: {name: ''}}];
+  expect(await api.searchRepos('example')).toEqual(expected);
+  expect(read.mock.calls[0][0]).toContain('gr.owner_id AS ownerId');
+  expect(await api.searchRepos('recommend-repo-list-1-keyword')).toEqual(expected);
+  expect(read.mock.calls[1][0]).toMatch(/repo_id IN \(\?, \?, \?, \?, \?\)/);
+  expect(read.mock.calls[1][1]).toEqual([19, 10, 11, 12, 13]);
 });

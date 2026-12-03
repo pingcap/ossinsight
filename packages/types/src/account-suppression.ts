@@ -57,6 +57,14 @@ export function accountSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
     return typeof fullName === 'string' && isSuppressedLogin(fullName.split('/')[0]);
   }
 
+  function isVisibleRepository(fullName: string, ownerId: number | string | undefined, ownerLogin: string | undefined) {
+    if (!accounts.length) return true;
+    const id = Number(ownerId);
+    return Number.isSafeInteger(id) && id > 0 && typeof ownerLogin === 'string' && ownerLogin.length > 0 &&
+      typeof fullName === 'string' && fullName.includes('/') && !isSuppressedAccountId(id) &&
+      !isSuppressedLogin(ownerLogin) && !isSuppressedRepoName(fullName);
+  }
+
   function hasSuppressedParameter(params: Record<string, unknown>, declarations: ReadonlyArray<{name: string; default?: unknown}> = []): boolean {
     if (!accounts.length) return false;
     function matches(key: string, raw: unknown): boolean {
@@ -114,5 +122,6 @@ export function accountSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
     return visible;
   }
 
-  return {isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows};
+  return {hasSuppressedAccounts: accounts.length > 0, isVisibleRepository,
+    isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows};
 }
