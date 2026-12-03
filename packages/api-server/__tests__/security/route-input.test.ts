@@ -1,5 +1,16 @@
 import {isGitHubOwner, isGitHubLogin, isGitHubRepository, isCollectionSlug} from '@ossinsight/types';
 import {publicClientIdentity, publicBudgetKind, budgetFailure} from '../../../../apps/web/lib/request-policy';
+import {quotaAddress} from '@ossinsight/types';
+
+test('client budgets share an IPv6 prefix and retain distinct IPv4 addresses', () => {
+  expect(quotaAddress('2001:db8::1')).toBe('2001:db8::/64');
+  expect(quotaAddress('2001:0DB8:0000:0000:ffff::25')).toBe('2001:db8::/64');
+  expect(quotaAddress('2001:db8:0:1::1')).toBe('2001:db8:0:1::/64');
+  expect(quotaAddress('::ffff:c000:201')).toBe(quotaAddress('192.0.2.1'));
+  expect(quotaAddress('::ffff:192.0.2.2')).toBe('192.0.2.2');
+  expect(quotaAddress('shared-origin')).toBe('shared-origin');
+  expect(quotaAddress('invalid')).toBe('unknown-client');
+});
 
 test.each(['%', '%2F', '%252F', 'a/b', 'a\\b', 'a\n', 'a'.repeat(200), {}, null])('invalid decoded route input %s never reaches GitHub lookups', value => {
   expect(isGitHubOwner(value)).toBe(false);

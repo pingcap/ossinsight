@@ -1,4 +1,5 @@
 import fp from "fastify-plugin";
+import {accountSuppression, parseSuppressedAccounts} from "@ossinsight/types";
 import {APIError} from '../../utils/error';
 import '../../utils/http/request-audit';
 import FastifyAuth0 from "fastify-auth0-verify";
@@ -43,6 +44,7 @@ export function parseAuth0User(user: Auth0User) {
 }
 
 export default fp(async (app) => {
+    const policy = accountSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
     const useHmac = app.config.AUTH0_SIGNING_MODE === 'hs256';
     const secret = useHmac ? app.config.AUTH0_SECRET : undefined;
     if (secret && /-----BEGIN [A-Z ]*(?:KEY|CERTIFICATE)-----/.test(secret)) {
@@ -98,7 +100,8 @@ export default fp(async (app) => {
             throw new APIError(401, 'Invalid authenticated identity.');
         }
         // Only assign an audit actor after signature verification succeeds.
-        request.securityActor = `auth0:${sub}`;
+        const githubId = /^github\|([0-9]+)$/.exec(sub)?.[1];
+        request.securityActor = policy.isSuppressedAccountId(githubId) ? 'auth0:[redacted]' : `auth0:${sub}`;
         await app.userService.checkAccountStatus(request);
     };
 }, {

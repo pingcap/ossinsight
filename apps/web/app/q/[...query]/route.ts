@@ -1,4 +1,5 @@
 import {withRequestAudit} from '@/lib/server/route-audit';
+import { eventCoverageHeaders } from '@/lib/data-quality';
 import { NextRequest } from 'next/server';
 import { APIError, DegradedDataError } from '@/lib/data-service';
 import { getQueryName, runQuery } from '@/lib/data-service/routes';
@@ -13,13 +14,14 @@ async function handleGET(req: NextRequest, reqCtx: { params: Promise<Params> }) 
   try {
     const params = await reqCtx.params;
     const queryName = getQueryName(params.query);
-    const result = await runQuery(queryName, req.nextUrl.searchParams);
+    const result = await runQuery(queryName, req.nextUrl.searchParams, req.signal);
 
     return new Response(JSON.stringify(result), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        ...eventCoverageHeaders(result.data_quality),
       },
     });
   } catch (error) {

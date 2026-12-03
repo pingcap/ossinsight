@@ -75,6 +75,11 @@ try:
         migrations.mkdir()
         for sql in (root / 'packages/api-server/__tests__/migrations').glob('*.sql'):
             (migrations / sql.name).write_bytes(sql.read_bytes())
+        collections = client_dir / 'collections'
+        collections.mkdir()
+        for collection_id in [81001, 81002, 81003]:
+            (collections / f'{collection_id}.yml').write_text(
+                f'id: {collection_id}\nname: fixture-{collection_id}\npublic: true\nitems: []\n')
         volume = prefix + '-fixtures'
         run(['docker', 'volume', 'create', volume])
         volumes.append(volume)
@@ -93,7 +98,8 @@ try:
             ('bootstrap', ['bundle', 'exec', 'ruby', '/fixtures/bootstrap.rb'], []),
             ('etl-ingestion', ['bundle', 'exec', 'rails', 'runner', '/fixtures/etl-ingestion-probe.rb'],
              ['-e', 'DATABASE_URL=mysql2://etluser:etltestpassword@tidb:4000/ossinsight_container_test',
-              '-e', 'DB_SSL_CA=/fixtures/ca.pem', '-e', 'SECRET_KEY_BASE=' + 'synthetic-test-' * 8]),
+              '-e', 'DB_SSL_CA=/fixtures/ca.pem', '-e', 'SECRET_KEY_BASE=' + 'synthetic-test-' * 8,
+              '--mount', 'type=volume,source=' + volume + ',target=/configs,readonly']),
         ]:
             container = create(suffix, args.etl_image, command,
                 ['--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',

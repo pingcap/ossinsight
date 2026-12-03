@@ -27,6 +27,7 @@ test('live gateway returns a composed image or a local plain-text response', asy
   delete process.env.BLOB_READ_WRITE_TOKEN;
   delete process.env.SNAPSHOT_BASE_URL;
 
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'fixture-private:4242';
   const {default: handler} = await import('../api/thumbnail');
   const gateway = createServer((req, res) => {
     const response = Object.assign(res, {
@@ -61,6 +62,20 @@ test('live gateway returns a composed image or a local plain-text response', asy
       assert.equal(head.status, status);
       assert.equal(await head.text(), '');
     }
+  }
+  for (const method of ['GET', 'HEAD']) {
+    const path = base + '/widgets/official/missing/thumbnail.png?user_id=';
+    const unseen = await fetch(path + '9898', {method});
+    const calls = originPaths.length;
+    const hidden = await fetch(path + '4242', {method});
+    assert.equal(originPaths.length, calls);
+    for (const response of [hidden, unseen]) {
+      assert.equal(response.status, 404);
+      assert.equal(response.headers.has('x-widget-gateway'), false);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+    }
+    assert.equal(await hidden.text(), await unseen.text());
+    assert.equal(hidden.headers.get('content-type'), unseen.headers.get('content-type'));
   }
   originPaths.length = 0;
   const canonical = '/widgets/official/ready/thumbnail.png?color_scheme=light&repo_id=42';

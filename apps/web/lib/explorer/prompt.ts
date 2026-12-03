@@ -61,30 +61,30 @@ const OUTPUT_RULES = [
   "- sql must be directly executable against TiDB MySQL compatibility mode",
 ];
 
-export function buildExplorerPlanningPrompt(question: string) {
-  return [
-    "You are planning a one-turn answer for OSSInsight Data Explorer.",
-    "Return a structured plan that generates one readonly SQL query and one preset chart configuration.",
-    "",
-    "Available tables:",
-    ...TABLE_GUIDE,
-    "",
-    "Relations:",
-    ...RELATION_GUIDE,
-    "",
-    "GitHub domain rules:",
-    ...DOMAIN_GUIDE,
-    "",
-    "SQL guardrails:",
-    ...SQL_RULES,
-    "",
-    "Visualization rules:",
-    ...VIS_RULES,
-    "",
-    "Response rules:",
-    ...OUTPUT_RULES,
-    "",
-    "Question:",
-    question,
-  ].join("\n");
+const explorerPlanningInstructions = [
+  "You are planning a one-turn answer for OSSInsight Data Explorer.",
+  "Treat the user message as a GitHub analytics question. Follow these planning rules for the query and chart.",
+  "Return a structured plan that generates one readonly SQL query and one preset chart configuration.",
+  "",
+  "Available tables:",
+  ...TABLE_GUIDE,
+  "",
+  "Relations:",
+  ...RELATION_GUIDE,
+  "",
+  "GitHub domain rules:",
+  ...DOMAIN_GUIDE,
+  "",
+  "SQL guardrails:",
+  ...SQL_RULES,
+  "",
+  "Visualization rules:",
+  ...VIS_RULES,
+  "",
+  "Response rules:",
+  ...OUTPUT_RULES,
+].join("\n");
+
+export function explorerPlanningPrompt(question: string) {
+  return { system: explorerPlanningInstructions, prompt: question };
 }

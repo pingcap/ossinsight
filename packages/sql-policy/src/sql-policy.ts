@@ -52,12 +52,12 @@ export function describeSQL(sql: string, policy: SQLPolicy = {}) {
   return {sql: statement, tables: [...tables].sort()};
 }
 
-/** Prepare the authenticated playground statement at its final execution boundary. */
-export function preparePlaygroundSQL(sql: string, accounts: ReadonlyArray<FilterAccount>) {
-  if (!accounts.length) return {sql: enforceSQLPolicy(sql), values: [] as string[]};
+/** Prepare an analytics statement with account visibility enforced at its source tables. */
+export function preparePlaygroundSQL(sql: string, accounts: ReadonlyArray<FilterAccount>, policy: SQLPolicy = {}) {
+  if (!accounts.length) return {sql: enforceSQLPolicy(sql, policy), values: [] as string[]};
   const statement = checkedStatement(sql);
   const filter = new AccountRowFilter(accounts, statement);
-  return filter.prepare(authorizeSQL(statement, {}, filter));
+  return filter.prepare(authorizeSQL(statement, policy, filter));
 }
 
 function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter, tables?: Set<string>): string {

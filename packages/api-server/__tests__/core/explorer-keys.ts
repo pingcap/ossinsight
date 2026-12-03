@@ -73,3 +73,27 @@ test('saving suggestions retains historical keys for exact titles and derives ke
     {hash: service['getQuestionHash'](otherTitle), title: otherTitle, ai_generated: 0},
   ]));
 });
+
+test('stored and cached answers require the policy that produced them', async () => {
+  const scoped = (version: string) => new ExplorerService(pino({enabled: false}), pool, {} as any,
+    {accountPolicyVersion: version} as any, {} as any, {} as any);
+  const active = scoped('policy-A'), changed = scoped('policy-B');
+  const statement = 'SELECT COUNT(*) FROM github_events';
+  const id = randomUUID(), user = 32, titleKey = active['getQuestionHash']('event activity fixture');
+  const previousKey = service['getQueryHash'](statement);
+  const currentKey = active['getQueryHash'](statement);
+  await pool.execute(`INSERT INTO explorer_questions
+    (id,hash,user_id,status,title,query_sql,query_hash,result,recommended,executed_at,finished_at)
+    VALUES (UUID_TO_BIN(?),?,?,'success','event activity fixture',?,?,?,1,NOW(),NOW())`,
+    [id, titleKey, user, statement, previousKey, JSON.stringify({fields: [], rows: [{total: 7}]})]);
+  expect(await active.getQuestionById(id)).toBeNull();
+  expect(await active.getLatestQuestionByHash(titleKey, 60, user)).toBeNull();
+  expect(await active.getCachedSQLResult(previousKey, statement, user, 60)).toBeNull();
+  await pool.execute("UPDATE explorer_questions SET status = 'running' WHERE id = UUID_TO_BIN(?)", [id]);
+  const now = DateTime.utc();
+  await active['saveQuestionResult'](id, statement, {result: {fields: [], rows: [{total: 1}]}, executedAt: now, finishedAt: now, spent: 0});
+  expect((await active.getQuestionById(id))?.result?.rows).toEqual([{total: 1}]);
+  expect((await active.getCachedSQLResult(currentKey, statement, user, 60))?.result.rows).toEqual([{total: 1}]);
+  expect(await changed.getQuestionById(id)).toBeNull();
+  expect(await changed.getLatestQuestionByHash(titleKey, 60, user)).toBeNull();
+});

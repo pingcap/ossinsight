@@ -1,3 +1,5 @@
+import Fastify from 'fastify';
+import namedQueries from '../../src/routes/q';
 import {randomUUID} from 'crypto';
 import {readFileSync} from 'fs';
 import {resolve} from 'path';
@@ -199,3 +201,27 @@ test('worker-specific deadlines still apply to direct and shadow executions', as
     expect(conn.execute.mock.calls.some(([input]: any[]) => (typeof input === 'string' ? input : input.sql) === 'SET SESSION max_execution_time = 60000')).toBe(true);
   }
 });
+
+
+test.each(['analyze-people-code-contribution-rank', 'analyze-commits-time-distribution'])(
+  'named query %s labels captured push counts on fresh and cached reads', async name => {
+    jest.mocked(quality.getQueryDataQuality).mockRestore();
+    const {runner, execute} = queryFixture(name, [{events: 3}], ['events']);
+    const api = Fastify();
+    api.decorate('queryRunner', runner);
+    api.decorate('statsService', {addQueryStatsRecord: async () => undefined} as any);
+    await api.register(namedQueries, {prefix: '/q'});
+    const search = name === 'analyze-people-code-contribution-rank' ? '?repoId=42&excludeBots=true' : '?repoId=42';
+    try {
+      for (let i = 0; i < 2; i++) {
+        const response = await api.inject({url: '/q/' + name + search});
+        expect(response.statusCode).toBe(200);
+        expect(response.headers.warning).toContain('lower bounds');
+        expect(response.json()).toMatchObject({data: [{events: 3}], data_quality: {status: 'degraded'}});
+      }
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      await api.close();
+    }
+  },
+);

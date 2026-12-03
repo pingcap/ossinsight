@@ -60,7 +60,7 @@ export function parseWidgetRequest(vendor: string | undefined, name: string | un
     query,
     colorScheme: params.get('color_scheme') === 'light' ? 'light' : 'dark',
     // The query is kept readable in the path so the list of snapshots doubles as the list of widgets in use.
-    snapshotPath: `snapshots/${name}/${Buffer.from(query).toString('base64url') || '_'}.png`,
+    snapshotPath: `snapshots/${name}/${btoa(query).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '') || '_'}.png`,
   };
 }
 

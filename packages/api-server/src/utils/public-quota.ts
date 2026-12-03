@@ -1,6 +1,7 @@
 import {createHash} from 'crypto';
 import type Redis from 'ioredis';
 import {APIError} from './error';
+import {quotaAddress} from '@ossinsight/types';
 
 // One atomic counter across named-query HTTP aliases, /v1, metadata and sockets.
 // The expiry is set in the same Redis operation as the first increment.
@@ -28,11 +29,15 @@ async function consumeQuota(redis: Pick<Redis, 'eval'>, scope: string, identity:
 }
 
 export function consumePublicQuota(redis: Pick<Redis, 'eval'>, identity: string, maximum: number) {
-  return consumeQuota(redis, 'public-query-quota', identity, maximum, 3_600_000);
+  return consumeQuota(redis, 'public-query-quota', quotaAddress(identity), maximum, 3_600_000);
+}
+
+export function consumeDataServiceQuota(redis: Pick<Redis, 'eval'>, maximum: number) {
+  return consumeQuota(redis, 'public-data-service-minute', 'all', maximum, 60_000);
 }
 
 export async function consumeGithubSearchQuota(redis: Pick<Redis, 'eval'>, identity: string, clientLimit: number, sharedLimit: number) {
   // A client over its allowance cannot consume another caller's shared budget.
-  await consumeQuota(redis, 'github-search-client', identity, clientLimit, 60_000);
+  await consumeQuota(redis, 'github-search-client', quotaAddress(identity), clientLimit, 60_000);
   await consumeQuota(redis, 'github-search-pool', 'all', sharedLimit, 60_000);
 }

@@ -1,3 +1,4 @@
+import {queryRepositoriesVisible, type RepositoryOwnerRow, namedQueryCacheInput} from '@ossinsight/types';
 import {databaseCacheIdentity} from '../../cache/database-identity';
 import {createHash} from 'crypto';
 import mustache from "mustache";
@@ -9,7 +10,7 @@ import { DateTime } from "luxon";
 import {QueryLegacyParser} from "./QueryLegacyParser";
 import {QueryLiquidParser} from "./QueryLiquidParser";
 import { QueryLoader } from "./QueryLoader";
-import {Pool, QueryOptions} from "mysql2/promise";
+import {Pool, QueryOptions, RowDataPacket} from "mysql2/promise";
 import {accountSuppression, parseSuppressedAccounts, PersistConfig, QuerySchema, isPublicQuery, validateQueryName, validateCollectionId, prepareQueryParameters} from "@ossinsight/types";
 import { NamedQueryOptions, TiDBQueryExecutor } from "../../executor/query-executor/TiDBQueryExecutor";
 import {presetQueryTimer, measure, presetQueryCounter} from "../../../metrics";
@@ -87,6 +88,17 @@ export class QueryRunner {
         catch { throw new APIError(400, 'Invalid query parameters.'); }
         if (!options.allowPrivate && this.suppression.hasSuppressedParameter(normalizedParams)) {
           throw new APIError(404, 'Query not found.');
+        }
+        if (!options.allowPrivate && this.suppression.hasSuppressedAccounts) {
+          const visible = await queryRepositoriesVisible(normalizedParams, this.suppression.isVisibleRepository, async (sql, ids) => {
+            try {
+              const [rows] = await this.tidb.execute<(RowDataPacket & RepositoryOwnerRow)[]>({sql, timeout: 5000}, ids);
+              return rows;
+            } catch {
+              throw new APIError(503, 'Repository visibility unavailable.');
+            }
+          });
+          if (!visible) throw new APIError(404, 'Query not found.');
         }
         const collectionParameter = queryConfig.params?.find((param: {name: string; default?: unknown}) => param.name === 'collectionId');
         if (collectionParameter && !options.allowPrivate) {
@@ -244,7 +256,7 @@ export class QueryRunner {
     
     private buildCacheKey (type: QueryType, queryName: string, queryConfig: QuerySchema, params: Record<string, any>, templateSQL = '', arrayRows = params?.format === 'array'): string {
         const source = databaseCacheIdentity(this.queryExecutor?.pool);
-        const context = createHash('sha256').update(JSON.stringify([process.env.NODE_ENV || 'development', source, type, queryName, queryConfig, templateSQL, this.serializeParams(queryConfig, params), arrayRows])).digest('hex');
+        const context = createHash('sha256').update(namedQueryCacheInput(process.env.NODE_ENV || 'development', source, type, queryName, queryConfig, templateSQL, this.serializeParams(queryConfig, params), arrayRows)).digest('hex');
         return `ossinsight:query:v3:${context}`;
     }
     

@@ -3,6 +3,7 @@ import { resolve } from "path";
 export const DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME = 'explorer-generate-answer';
 
 export const MAX_PLAYGROUND_DAILY_QUESTIONS = 10000;
+export const MAX_EXPLORER_HOURLY_QUESTIONS = 10000;
 
 export const APIServerEnvSchema = {
   type: 'object',
@@ -54,11 +55,15 @@ export const APIServerEnvSchema = {
       default: DEFAULT_EXPLORER_GENERATE_ANSWER_PROMPT_NAME,
     },
     EXPLORER_USER_MAX_QUESTIONS_PER_HOUR: {
-      type: 'number',
+      description: 'Maximum new Explorer questions per account in a rolling hour. Zero disables new questions for ordinary accounts.',
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_EXPLORER_HOURLY_QUESTIONS,
       default: 15
     },
     EXPLORER_USER_MAX_QUESTIONS_ON_GOING: {
-      type: 'number',
+      description: 'Maximum unfinished interactive questions per user, including newly admitted questions.',
+      type: 'integer', minimum: 0, maximum: MAX_EXPLORER_HOURLY_QUESTIONS,
       default: 2
     },
     EXPLORER_GENERATE_SQL_CACHE_TTL: {
@@ -107,10 +112,8 @@ export const APIServerEnvSchema = {
       maximum: 100000,
       default: 600
     },
+    PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 1000, default: 1000},
     GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 5},
     GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE: {type: 'integer', minimum: 1, maximum: 100000, default: 20}
   },
-  // We need additional undocumented env
-  // - for playground:
-  //   - PLAYGROUND_SESSION_<KEY>=<VALUE>
 };

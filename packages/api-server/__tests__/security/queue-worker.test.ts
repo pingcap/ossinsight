@@ -35,7 +35,7 @@ test.each([QuestionQueueNames.High, QuestionQueueNames.Low])('producer sends onl
   const logger = pino({enabled: false});
   const service = new ExplorerService(logger, {} as any, {} as any, {} as any, target, target);
   await service.pushJobToQueue(logger, question);
-  expect(target.add).toHaveBeenCalledWith(queue, {id: question.id}, {jobId: question.queueJobId});
+  expect(target.add).toHaveBeenCalledWith(queue, {id: question.id}, {jobId: question.queueJobId, priority: 1});
 });
 
 test.each([

@@ -125,6 +125,18 @@ raise 'Failed poll was marked successful' if failed.completed_poll
 schema = Object.new.extend(SchemaDumpingHelper).dump_table_schema('event_logs')
 raise 'Schema dump failed after adapter upgrade' unless schema.include?('event_logs')
 raise 'Schema dump included unrelated tables' if schema.include?('create_table "github_events"')
+require 'rake'
+load Rails.root.join('lib/tasks/import.rake')
+import_collections = Rake::Task['gh:load_collection']
+import_collections.execute
+ENV['FORCE'] = '1'
+begin
+  import_collections.execute
+ensure
+  ENV.delete('FORCE')
+end
+visibility = Collection.where(id: [81001, 81002, 81003]).order(:id).pluck(:public)
+raise 'Collection import changed publication status' unless visibility == [false, true, false]
 WorkerHeartbeat.mark!
 raise 'Worker heartbeat was not healthy' unless WorkerHeartbeat.healthy?
 puts JSON.generate({rails: Rails.version, adapter: connection.adapter_name, encrypted: true,
