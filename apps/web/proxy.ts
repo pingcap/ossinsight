@@ -38,25 +38,42 @@ function suppressedResponse(kind: 'page' | 'data') {
   return NextResponse.json({message: 'Not found.'}, {status: 404, headers});
 }
 
+function auditPolicyDecision(method: string, decision: 'account_removal' | 'archive_gone' | 'archive_redirect' | 'archive_only_rewrite',
+  kind: 'page' | 'data', statusCode?: number) {
+  console.info(JSON.stringify({
+    event: 'web_policy_decision', requestId: crypto.randomUUID(), decision, kind,
+    method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method) ? method : 'other',
+    statusCode,
+  }));
+}
+
 export async function proxy(request: NextRequest) {
   // Accounts whose owners asked to be removed are answered here, before any page renders or any query runs.
   const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
-  if (suppressed) return suppressedResponse(suppressed);
+  if (suppressed) {
+    const response = suppressedResponse(suppressed);
+    auditPolicyDecision(request.method, 'account_removal', suppressed, response.status);
+    return response;
+  }
 
   const archive = isArchiveMode();
   if (archive) {
     const archived = archivedRouteKind(request.nextUrl.pathname);
     if (archived === 'data') {
-      return NextResponse.json({message: ARCHIVED_ENDPOINT_MESSAGE}, {
+      const response = NextResponse.json({message: ARCHIVED_ENDPOINT_MESSAGE}, {
         status: 410,
         headers: {'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': 'noindex'},
       });
+      auditPolicyDecision(request.method, 'archive_gone', archived, response.status);
+      return response;
     }
     if (archived === 'page') {
       const home = request.nextUrl.clone();
       home.pathname = '/';
       home.search = '';
-      return NextResponse.redirect(home, 302);
+      const response = NextResponse.redirect(home, 302);
+      auditPolicyDecision(request.method, 'archive_redirect', archived, response.status);
+      return response;
     }
   }
 
@@ -78,6 +95,8 @@ export async function proxy(request: NextRequest) {
   if (!development) next.headers.set('Strict-Transport-Security', 'max-age=31536000');
   if (rewrite) {
     next.headers.set('Cache-Control', 'private, no-store');
+    // Next renders the final HTTP status after this rewrite.
+    auditPolicyDecision(request.method, 'archive_only_rewrite', 'page');
     return next;
   }
   // The archive queries nothing, so it needs no request quota (and no Redis).
