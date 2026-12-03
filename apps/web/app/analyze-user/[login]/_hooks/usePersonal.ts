@@ -1,6 +1,7 @@
 'use client';
 
-import { queryAPI } from '@/utils/api';
+import { queryAPI, type RemoteData } from '@/utils/api';
+import { getQueryDataQuality } from '@/lib/data-quality';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
@@ -35,6 +36,10 @@ export type PersonalOverview = {
   code_deletions: number;
 };
 
+function hasIncompleteEvents (query: string, marker: RemoteData<unknown>['data_quality']) {
+  return marker?.status === 'degraded' || getQueryDataQuality(query) === 'tainted';
+}
+
 export function usePersonalData<K extends keyof RequestMap> (key: K, userId: number | undefined, params: Record<string, any> = {}) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['personal', key, userId, params],
@@ -47,6 +52,7 @@ export function usePersonalData<K extends keyof RequestMap> (key: K, userId: num
     data: data?.data as RequestMap[K][] | undefined,
     sql: data?.sql as string | undefined,
     queryName: data?.query as string | undefined,
+    incompleteEvents: hasIncompleteEvents(key, data?.data_quality),
     loading: isLoading,
     error,
   };
@@ -62,6 +68,7 @@ export function usePersonalOverview (userId: number | undefined) {
 
   return {
     data: (data?.data as PersonalOverview[] | undefined)?.[0],
+    incompleteEvents: hasIncompleteEvents('personal-overview', data?.data_quality),
     loading: isLoading,
     error,
   };
@@ -105,6 +112,7 @@ export function usePersonalContributionActivities (userId: number | undefined, t
     data: data?.data as ContributionActivity[] | undefined,
     sql: data?.sql as string | undefined,
     queryName: data?.query as string | undefined,
+    incompleteEvents: hasIncompleteEvents('personal-contribution-in-diff-repos', data?.data_quality),
     loading: isLoading,
     error,
   };

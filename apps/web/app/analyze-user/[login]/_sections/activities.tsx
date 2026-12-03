@@ -34,7 +34,7 @@ function ActivityChart ({ userId }: { userId: number }) {
   const [type, setType] = useState<ContributionActivityType>('all');
   const [period, setPeriod] = useState<ContributionActivityRange>('last_28_days');
 
-  const { data, sql, queryName, loading } = usePersonalContributionActivities(userId, type, period);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalContributionActivities(userId, type, period);
   const repoNames = useDimension(data ?? [], 'repo_name');
 
   const [min, max] = useRange(period);
@@ -76,7 +76,7 @@ function ActivityChart ({ userId }: { userId: number }) {
         <TabBar items={contributionActivityTypes} value={type} onChange={(key) => setType(key as ContributionActivityType)} />
         <TabBar items={contributionActivityRanges} value={period} onChange={(key) => setPeriod(key as ContributionActivityRange)} />
       </div>
-      <PersonalChart title={title} option={option} height={chartHeight} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />
+      <PersonalChart title={title} option={option} height={chartHeight} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />
     </div>
   );
 }

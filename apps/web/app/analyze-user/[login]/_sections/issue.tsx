@@ -23,7 +23,7 @@ export default function IssueSection () {
 }
 
 function IssueHistory ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-issues-history', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-issues-history', userId);
   const option = useMemo(() => createTimeSeriesOption([
     { type: 'bar' as const, data: (data ?? []).map(r => [r.event_month, r.issues]), name: 'issue', color: blue, barMaxWidth: 10 },
     { type: 'bar' as const, data: (data ?? []).map(r => [r.event_month, r.issue_comments]), name: 'issue comments', color: lightBlue, barMaxWidth: 10 },
@@ -31,5 +31,5 @@ function IssueHistory ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Issue History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Issue History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }
