@@ -95,7 +95,7 @@ test('missing ownership is never treated as an anonymous owner; malformed UUIDs 
 
 test('a cached question from a different user is never returned even if a cache adapter supplies it', async () => {
   const app = Fastify();
-  const conn = {query: jest.fn().mockResolvedValue([[], []]), commit: jest.fn(), rollback: jest.fn(), release: jest.fn()};
+  const conn = {query: jest.fn(async (sql: string) => [sql.includes('FROM sys_users') ? [{id: 17}] : [], []]), commit: jest.fn(), rollback: jest.fn(), release: jest.fn()};
   const pool = {getConnection: jest.fn().mockResolvedValue(conn)};
   const service = new ExplorerService(app.log, pool as any, {} as any, {} as any, {} as any, {} as any);
   const cached = fixture(); cached.userId = 29;
@@ -104,14 +104,14 @@ test('a cached question from a different user is never returned even if a cache 
   jest.spyOn(service, 'countPrecedingQuestions').mockResolvedValue(0);
   const create = jest.spyOn(service as any, 'createQuestion').mockResolvedValue(undefined);
   try {
-    const result = await service.newQuestion(17, cached.title, false, true);
+    const result = await service.newQuestion(17, cached.title);
     expect(result.userId).toBe(17);
     expect(result.id).not.toBe(cached.id);
     expect(result.hitCache).toBe(false);
     expect(create).toHaveBeenCalledTimes(1);
     expect(lookup.mock.calls[0][2]).toBe(17);
     cached.userId = 17;
-    const otherTitle = await service.newQuestion(17, 'A different question', false, true);
+    const otherTitle = await service.newQuestion(17, 'A different question');
     expect(otherTitle.hitCache).toBe(false);
     expect(otherTitle.id).not.toBe(cached.id);
     const owned = await service.newQuestion(17, cached.title);
