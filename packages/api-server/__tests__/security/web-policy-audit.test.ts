@@ -13,15 +13,18 @@ afterAll(() => { process.env = originalEnvironment; });
 afterEach(() => { jest.restoreAllMocks(); });
 
 test.each([
-  ['live', '/analyze-user/fixture-account', 'account_removal', 'page', 410, '/analyze-user/:login'],
-  ['archive', '/gh/user/4242', 'account_removal', 'data', 404, '/gh/user/*'],
+  ['live', '/api/q/example?userId=4242', 'account_removal', 'data', 404, '/api/q/*'],
+  ['live', '/analyze-user/fixture-account/unknown', 'unmatched_account_page', 'page', undefined, 'other'],
+  ['live', '/analyze-user/fixture-other/unknown', 'unmatched_account_page', 'page', undefined, 'other'],
+  ['archive', '/gh/user/4242', 'archive_gone', 'data', 410, '/gh/user/*'],
+  ['archive', '/analyze-user/fixture-account', 'archive_redirect', 'page', 302, '/analyze-user/:login'],
   ['archive', '/api/queries/example', 'archive_gone', 'data', 410, '/api/queries/*'],
   ['archive', '/analyze-user/someone', 'archive_redirect', 'page', 302, '/analyze-user/:login'],
   ['live', '/privacy', 'archive_only_rewrite', 'page', undefined, '/privacy'],
 ] as const)('%s %s records one policy decision', async (mode, path, decision, kind, statusCode, route) => {
   process.env.OSSINSIGHT_SITE_MODE = mode;
   const info = jest.spyOn(console, 'info').mockImplementation(() => {});
-  const request = new NextRequest('https://ossinsight.io' + path + '?note=fixture-note', {
+  const request = new NextRequest('https://ossinsight.io' + path + (path.includes('?') ? '&' : '?') + 'note=fixture-note', {
     method: 'HEAD', headers: {'x-request-id': 'client-id', cookie: 'fixture-cookie', 'x-forwarded-for': '192.0.2.7'},
   });
   const response = await proxy(request);

@@ -1,4 +1,4 @@
-import {requestAuditContext} from '@ossinsight/types';
+import {accountSafeAuditContext} from '../suppressed-profiles';
 import {auditClientAddress} from './request-audit';
 
 // Next appends a hash to metadata routes inside the (org) and (repo) route
@@ -34,7 +34,7 @@ export function analyticsPage(pathname: string) {
   const match = auditedRoutes.find(candidate => candidate.parts.length === parts.length &&
     candidate.parts.every((part, i) => part.startsWith(':') || part === parts[i]));
   if (!match) return;
-  const {resource} = requestAuditContext(match.route, 'https://audit.invalid' + pathname);
+  const {resource} = accountSafeAuditContext(match.route, 'https://audit.invalid' + pathname);
   return {route: match.route, surface: match.surface, resource};
 }
 

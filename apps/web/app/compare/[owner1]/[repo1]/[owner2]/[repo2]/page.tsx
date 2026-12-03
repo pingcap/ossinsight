@@ -9,6 +9,8 @@ interface PageProps {
   params: Promise<{ owner1: string; repo1: string; owner2: string; repo2: string }>;
 }
 
+export const dynamic = 'force-dynamic';
+
 export default async function ComparePage({ params }: PageProps) {
   const { owner1: rawOwner1, repo1: rawRepo1, owner2: rawOwner2, repo2: rawRepo2 } = await params;
   const owner1 = rawOwner1;
