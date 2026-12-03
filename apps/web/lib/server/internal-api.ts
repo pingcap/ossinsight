@@ -1,5 +1,5 @@
 import { corsHeaders } from '@/lib/cors';
-import { isGitHubOwner, isGitHubLogin, isGitHubRepository } from '@ossinsight/types';
+import { repositoryOwnersSQL, visibleRecommendations, type RepositoryOwnerRow, isGitHubOwner, isGitHubLogin, isGitHubRepository } from '@ossinsight/types';
 import orgsRecommendList from '@/lib/github-search/recommend/orgs-list.json';
 import reposRecommendList1 from '@/lib/github-search/recommend/repos-list-1.json';
 import reposRecommendList2 from '@/lib/github-search/recommend/repos-list-2.json';
@@ -18,7 +18,7 @@ import {
 import { explainQuery, runQuery } from '@/lib/data-service/routes';
 import { executeOneRow, executeRows } from '@/lib/data-service/query';
 import {normalizeSearchKeyword, literalLikePrefix} from './search-keyword';
-import { isSuppressedAccountId, isSuppressedLogin, isSuppressedRepoName } from '@/lib/suppressed-profiles';
+import { hasSuppressedAccounts, isVisibleRepository, isSuppressedAccountId, isSuppressedLogin, isSuppressedRepoName } from '@/lib/suppressed-profiles';
 
 type RepoRecommendItem = {
   id: number;
@@ -250,17 +250,17 @@ export async function searchRepos(keyword: string, signal?: AbortSignal) {
     return [];
   }
   if (normalizedKeyword === RECOMMEND_REPO_LIST_1_KEYWORD) {
-    return mapRecommendRepos(reposRecommendList1 as RepoRecommendItem[]);
+    return mapRecommendRepos(reposRecommendList1 as RepoRecommendItem[], signal);
   }
   if (normalizedKeyword === RECOMMEND_REPO_LIST_2_KEYWORD) {
-    return mapRecommendRepos(reposRecommendList2 as RepoRecommendItem[]);
+    return mapRecommendRepos(reposRecommendList2 as RepoRecommendItem[], signal);
   }
 
   const { rows } = await executeRows(
     `
       SELECT
         gr.repo_id AS id,
-        gr.repo_name AS fullName
+        gr.repo_name AS fullName, gr.owner_id AS ownerId, gr.owner_login AS ownerLogin
       FROM github_repos gr
       WHERE gr.is_deleted = 0
         AND (
@@ -283,7 +283,7 @@ export async function searchRepos(keyword: string, signal?: AbortSignal) {
     signal,
   );
 
-  return rows.filter((row) => !isSuppressedRepoName(row.fullName)).map((row) => ({
+  return rows.filter(row => isVisibleRepository(row.fullName, row.ownerId, row.ownerLogin)).map((row) => ({
     id: row.id,
     fullName: row.fullName,
     defaultBranchRef: { name: '' },
@@ -794,8 +794,12 @@ function visibleUser(user: UserRecommendItem) {
   return !isSuppressedLogin(user.login) && !isSuppressedAccountId(user.id);
 }
 
-function mapRecommendRepos(repos: RepoRecommendItem[]) {
-  return repos.filter(repo => !isSuppressedRepoName(repo.fullName)).map((repo) => ({
+async function mapRecommendRepos(repos: RepoRecommendItem[], signal?: AbortSignal) {
+  if (hasSuppressedAccounts && repos.length) {
+    const {rows} = await executeRows(repositoryOwnersSQL(repos.length), repos.map(repo => repo.id), signal);
+    repos = visibleRecommendations(repos, rows as RepositoryOwnerRow[], {isSuppressedRepoName, isVisibleRepository});
+  }
+  return repos.map((repo) => ({
     id: repo.id,
     fullName: repo.fullName,
     defaultBranchRef: { name: '' },
