@@ -48,7 +48,19 @@ function auditPolicyDecision(method: string, decision: 'account_removal' | 'arch
   }));
 }
 
+// Older Explore pages used Next Image for these seven bundled assets.
+const legacyArtwork = new Set(['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']
+  .map(name => '/img/explore/' + name + '.png'));
+
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === '/_next/image') {
+    const sources = request.nextUrl.searchParams.getAll('url');
+    if (sources.length === 1 && legacyArtwork.has(sources[0]) && ['GET', 'HEAD'].includes(request.method)) {
+      return NextResponse.redirect(new URL(sources[0], request.url), {status: 307, headers: noStoreHeaders});
+    }
+    return new NextResponse(null, {status: 404, headers: noStoreHeaders});
+  }
+
   // Accounts whose owners asked to be removed are answered here, before any page renders or any query runs.
   const suppressed = suppressedRequestKind(request.nextUrl.pathname, request.nextUrl.searchParams);
   if (suppressed) {
@@ -133,5 +145,5 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // Docs/blog are rewritten to the separate docs deployment. Static assets do
   // not render a document; all other web routes receive a fresh nonce.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|blog(?:/|$)|docs(?:/|$)|blog-assets(?:/|$)).*)'],
+  matcher: ['/_next/image', '/((?!_next/static|_next/image|favicon.ico|blog(?:/|$)|docs(?:/|$)|blog-assets(?:/|$)).*)'],
 };

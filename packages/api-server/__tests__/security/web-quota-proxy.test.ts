@@ -92,3 +92,21 @@ test('CORS preflight and static content do not execute the database quota backen
   }
   expect(limit).not.toHaveBeenCalled();
 });
+
+test.each(['live', 'archive'])('old Explore images redirect only to the fixed local artwork in %s mode', async mode => {
+  process.env.OSSINSIGHT_SITE_MODE = mode;
+  const url = new URL('https://example.test/_next/image?w=640&q=75');
+  for (const name of ['img1', 'img2', 'ads-prompts', 'ads-2', 'footer-icon-1', 'footer-icon-2', 'footer-icon-3']) {
+    const asset = '/img/explore/' + name + '.png';
+    url.searchParams.set('url', asset);
+    const response = await proxy(new NextRequest(url));
+    expect(response.status).toBe(307);
+    expect(new URL(response.headers.get('location')!, url).href).toBe(url.origin + asset);
+  }
+  url.searchParams.set('url', '/img/unlisted.png');
+  const response = await proxy(new NextRequest(url));
+  expect(response.status).toBe(404);
+  expect(response.headers.get('location')).toBeNull();
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(limit).not.toHaveBeenCalled();
+});

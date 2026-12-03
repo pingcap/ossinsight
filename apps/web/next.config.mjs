@@ -87,20 +87,9 @@ const nextConfig = {
   images: {
     dangerouslyAllowSVG: false,
     contentSecurityPolicy: "default-src 'none'; script-src 'none'; sandbox;",
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: 'github.com',
-        port: '',
-        pathname: '/**',
-      },
-      {
-        protocol: 'https',
-        hostname: 'avatars.githubusercontent.com',
-        port: '',
-        pathname: '/**',
-      },
-    ],
+    // The UI renders packaged artwork directly. The server has no remote image sources.
+    unoptimized: true,
+    remotePatterns: [],
   },
 }
 
