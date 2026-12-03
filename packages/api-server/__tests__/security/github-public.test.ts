@@ -30,8 +30,11 @@ function harness(nodes: any[] = [], repository: any = publicRepo) {
     request: jest.fn(async () => envelope(repository)),
   };
   const admitSearch = jest.fn(async (_identity: string) => {});
-  const service = new GithubService(log, executor as any, builder as any, path.resolve(__dirname, '../../../../configs'), admitSearch);
-  return {service, executor, builder, entries, admitSearch};
+  const absent = new Map<string, string>();
+  const missCache = {get: jest.fn(async (key: string) => absent.get(key) ?? null),
+    set: jest.fn(async (key: string, value: string) => { absent.set(key, value); return 'OK'; })};
+  const service = new GithubService(log, executor as any, builder as any, path.resolve(__dirname, '../../../../configs'), admitSearch, missCache as any);
+  return {service, executor, builder, entries, admitSearch, missCache};
 }
 
 describe.each([['repos', reposRoute], ['users', usersRoute], ['organizations', organizationsRoute]])('%s search route', (_label, route) => {
@@ -95,7 +98,7 @@ test('public metadata preserves display fields but drops viewer permissions, pri
 test('private and nonexistent repositories have indistinguishable HTTP responses', async () => {
   const responses = [];
   for (const failure of [null, {status: 404}, {response: {status: 404}}]) {
-    const {builder, entries} = harness();
+    const {builder, entries, missCache} = harness();
     const executor = new OctokitExecutor(log, [suffix]);
     const client = {log, rest: {repos: {get: async () => {
       if (failure) throw Object.assign(new Error('private upstream details'), failure);
@@ -104,7 +107,7 @@ test('private and nonexistent repositories have indistinguishable HTTP responses
     (executor as any).octokitPool = {acquire: async () => client, release: jest.fn()};
     const app = Fastify();
     app.setErrorHandler(errorHandler);
-    app.decorate('githubService', new GithubService(log, executor, builder as any, path.resolve(__dirname, '../../../../configs'), async () => {}));
+    app.decorate('githubService', new GithubService(log, executor, builder as any, path.resolve(__dirname, '../../../../configs'), async () => {}, missCache as any));
     await app.register(repositoryRoute, {prefix: '/:owner/:repo'});
     try {
       const response = await app.inject('/owner/hidden/');
@@ -239,4 +242,44 @@ test('both repository aliases and subscription routes apply the same coordinate 
   } finally {
     await app.close();
   }
+});
+
+test('every entity lookup reserves a miss for its caller and positive cache hits use no further quota', async () => {
+  const {service, admitSearch, executor, missCache} = harness();
+  const caller = '192.0.2.80';
+  await service.getRepoByID(1, caller);
+  await service.getRepoByName('owner', 'public', caller);
+  await service.getUserByID(2, caller);
+  await service.getUserByUsername('owner', caller);
+  await service.getOrganizationByID(2, caller);
+  await service.getRepoByName('Owner', 'PUBLIC', '192.0.2.81');
+  expect(admitSearch.mock.calls).toEqual(Array(5).fill([caller]));
+  expect(executor.request).toHaveBeenCalledTimes(5);
+  expect(missCache.set).not.toHaveBeenCalled();
+});
+
+test('only unavailable entities are cached briefly with an opaque key and generic response', async () => {
+  const {service, executor, admitSearch, missCache} = harness();
+  executor.request.mockRejectedValueOnce(new APIError(404, 'GitHub resource not found.'));
+  await expect(service.getRepoByName('Example', 'missing')).rejects.toMatchObject({statusCode: 404});
+  await expect(service.getRepoByName('example', 'Missing')).rejects.toMatchObject({statusCode: 404});
+  expect(missCache.set).toHaveBeenCalledWith(expect.stringMatching(/:github-missing:[0-9a-f]{64}$/), '1', 'EX', 60);
+  expect(executor.request).toHaveBeenCalledTimes(1);
+  expect(admitSearch).toHaveBeenCalledTimes(1);
+
+  executor.request.mockRejectedValueOnce(new APIError(503, 'GitHub temporarily unavailable.'));
+  await expect(service.getRepoByID(12)).rejects.toMatchObject({statusCode: 503});
+  await expect(service.getRepoByID(12)).resolves.toHaveProperty('data');
+  expect(missCache.set).toHaveBeenCalledTimes(1);
+});
+
+test('unavailable cache and exhausted allowances stop new upstream requests', async () => {
+  const {service, executor, admitSearch, missCache} = harness();
+  missCache.get.mockRejectedValueOnce(new Error('cache offline'));
+  await expect(service.getRepoByID(1)).rejects.toMatchObject({statusCode: 503});
+  expect(admitSearch).not.toHaveBeenCalled();
+  admitSearch.mockRejectedValueOnce(new APIError(429, 'Public query quota exceeded.'));
+  await expect(service.getUserByUsername('example')).rejects.toMatchObject({statusCode: 429});
+  expect(executor.request).not.toHaveBeenCalled();
+  expect(missCache.set).not.toHaveBeenCalled();
 });

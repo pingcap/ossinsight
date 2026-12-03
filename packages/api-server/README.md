@@ -125,7 +125,10 @@ per source IP per minute and 20 across the deployment. Set
 to tune those limits. Cache hits and curated suggestions use no upstream search
 budget. A rejected miss returns HTTP 429 with a retry interval. A quota service
 failure returns HTTP 503. Review historical shared cache rows separately under
-the deployment's retention policy.
+the deployment's retention policy. Entity lookups by repository, login or ID share those
+upstream budgets with search. A known missing or private entity gets a generic
+60-second negative cache entry across API instances. Successful cache hits do
+not consume an upstream request.
 
 CORS configuration now lists exact origins. Public consumers receive no credentialed
 access. Localhost is enabled only in development. For a trusted preview, explicitly
