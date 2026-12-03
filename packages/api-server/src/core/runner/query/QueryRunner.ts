@@ -1,3 +1,4 @@
+import {namedQueryCacheInput} from '@ossinsight/types';
 import {databaseCacheIdentity} from '../../cache/database-identity';
 import {createHash} from 'crypto';
 import mustache from "mustache";
@@ -244,7 +245,7 @@ export class QueryRunner {
     
     private buildCacheKey (type: QueryType, queryName: string, queryConfig: QuerySchema, params: Record<string, any>, templateSQL = '', arrayRows = params?.format === 'array'): string {
         const source = databaseCacheIdentity(this.queryExecutor?.pool);
-        const context = createHash('sha256').update(JSON.stringify([process.env.NODE_ENV || 'development', source, type, queryName, queryConfig, templateSQL, this.serializeParams(queryConfig, params), arrayRows])).digest('hex');
+        const context = createHash('sha256').update(namedQueryCacheInput(process.env.NODE_ENV || 'development', source, type, queryName, queryConfig, templateSQL, this.serializeParams(queryConfig, params), arrayRows)).digest('hex');
         return `ossinsight:query:v3:${context}`;
     }
     
