@@ -1,5 +1,5 @@
 import {isPublicQuery} from './query-access';
-import {isGitHubOwner, isGitHubLogin, isGitHubRepository} from './github-identifiers';
+import {isGitHubOwner, isGitHubLogin, isGitHubRepository, isCollectionSlug} from './github-identifiers';
 
 const NUMERIC_PARAMETERS = new Set(['id', 'repoId', 'userId', 'orgId', 'collectionId', 'collection_id', 'page', 'limit', 'per_page']);
 const ENUM_PARAMETERS: Record<string, readonly string[]> = {
@@ -18,11 +18,14 @@ function positiveInteger(value: string): number | undefined {
 }
 
 function resourceSegment(name: string, value: string): string {
+  // Some credential formats are also syntactically valid GitHub repository names.
+  if (/^(?:gh[pousr]_|github_pat_|sk-(?:proj-)?[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16}$)/i.test(value)) return '[redacted]';
   if (['query', 'queryName', '*'].includes(name)) return isPublicQuery(value, {}) ? value : '[redacted]';
   if (['id', 'repoId', 'userId', 'collectionId', 'collection_id'].includes(name)) {
     return positiveInteger(value) !== undefined ? value : '[redacted]';
   }
   if (name === 'questionId') return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ? value.toLowerCase() : '[redacted]';
+  if (name === 'collectionSlug') return isCollectionSlug(value) ? value : '[redacted]';
   if (name === 'owner') return isGitHubOwner(value) ? value : '[redacted]';
   if (name === 'repo') return isGitHubRepository(value) ? value : '[redacted]';
   if (['username', 'login'].includes(name)) return isGitHubLogin(value) ? value : '[redacted]';
