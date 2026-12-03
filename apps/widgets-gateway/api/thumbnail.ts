@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { responseHeaders } from '../lib/response-headers';
 import { readPng } from '../lib/read-png';
 import { composeWithBar, renderBar } from '../lib/compose';
-import { noticeText, parseWidgetRequest, retiredSnapshotText, retiredWithoutSnapshotText, type WidgetRequest } from '../lib/widget-request';
+import { noticeText, parseWidgetRequest, retiredSnapshotText, retiredWithoutSnapshotText, widgetThumbnailUrl, type WidgetRequest } from '../lib/widget-request';
 
 /**
  * `notice`: the widget service is still running. Fetch the live image and attach a shutdown notice.
@@ -55,18 +55,6 @@ function sendPng(res: FunctionResponse, png: Buffer, cacheControl: string, sourc
   res.send(png);
 }
 
-function originalQuery(params: URLSearchParams): string {
-  const forwarded = new URLSearchParams();
-  for (const [key, value] of params.entries()) {
-    // `__vendor` and `__name` are added by the rewrite in vercel.json.
-    if (!key.startsWith('__')) {
-      forwarded.append(key, value);
-    }
-  }
-  const query = forwarded.toString();
-  return query ? `?${query}` : '';
-}
-
 export default async function handler(req: IncomingMessage, res: FunctionResponse) {
   for (const [key, value] of Object.entries(responseHeaders)) res.setHeader(key, value);
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -79,10 +67,17 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
 
   const url = new URL(req.url ?? '/', 'https://next.ossinsight.io');
   const fromPath = url.pathname.match(/^\/widgets\/([^/]+)\/([^/]+)\/thumbnail\.png$/);
-  const vendor = url.searchParams.get('__vendor') ?? fromPath?.[1];
+  // The public path identifies the widget. Only the function rewrite uses routing parameters.
+  const rewritten = url.pathname === '/api/thumbnail'
+    && url.searchParams.getAll('__vendor').length === 1 && url.searchParams.getAll('__name').length === 1;
+  const vendor = fromPath?.[1] ?? (rewritten ? url.searchParams.get('__vendor') ?? undefined : undefined);
   let name: string | undefined;
   try {
-    name = url.searchParams.get('__name') ?? (fromPath && decodeURIComponent(fromPath[2])) ?? undefined;
+    if (fromPath) {
+      name = decodeURIComponent(fromPath[2]);
+    } else if (rewritten) {
+      name = url.searchParams.get('__name') ?? undefined;
+    }
   } catch {
     res.status(400).send('Invalid widget name');
     return;
@@ -105,11 +100,14 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
     return;
   }
 
-  // Notice mode: ask the live widget service for the image, exactly as it was requested.
-  const originUrl = `${ORIGIN}/widgets/${encodeURIComponent(vendor ?? '')}/${encodeURIComponent(name ?? '')}/thumbnail.png${originalQuery(url.searchParams)}`;
+  if (!widget) {
+    res.status(400).send('Invalid widget request');
+    return;
+  }
+
   let upstream: Response | null = null;
   try {
-    upstream = await fetch(originUrl, { redirect: 'error', signal: AbortSignal.timeout(ORIGIN_TIMEOUT_MS) });
+    upstream = await fetch(widgetThumbnailUrl(widget, ORIGIN), { redirect: 'error', signal: AbortSignal.timeout(ORIGIN_TIMEOUT_MS) });
     const original = await readPng(upstream, MAX_THUMBNAIL_BYTES);
     const png = await composeWithBar(original, scheme, noticeText());
     sendPng(res, png, 'public, max-age=3600, s-maxage=3600', 'live');
@@ -119,7 +117,7 @@ export default async function handler(req: IncomingMessage, res: FunctionRespons
   }
 
   // The widget service failed. Show the last good image for this address if there is one.
-  const snapshot = widget ? await readSnapshot(widget) : null;
+  const snapshot = await readSnapshot(widget);
   if (snapshot) {
     try {
       const png = await composeWithBar(snapshot.png, scheme, noticeText());
