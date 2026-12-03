@@ -57,7 +57,9 @@ Use an absolute inventory path when running outside the gateway package. Existin
 ## Shutdown day
 
 1. Finish the inventory refresh, set `WIDGET_MODE=retired` and redeploy.
-2. Replace the last two rewrites in `vercel.json` with a redirect to the announcement, because the widget service will be gone.
+2. Check that a widget image shows its snapshot with the "shut down" bar and that a widget page such as `/widgets/official/analyze-repo-stars-history?repo_id=41986369` redirects to the announcement.
+
+In retired mode the middleware serves only widget images and `robots.txt`; every other address, which used to be passed through to the widget service, gets a temporary redirect to the shutdown announcement. Roll back by setting `WIDGET_MODE=notice` and redeploying while the widget service is still up.
 
 ## Deployment
 
