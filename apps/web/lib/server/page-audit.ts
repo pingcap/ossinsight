@@ -28,6 +28,8 @@ const auditedRoutes = [
 /** Match analytics HTML, RSC navigation and data-backed social images. Never record an arbitrary URL or query string. */
 export function analyticsPage(pathname: string) {
   if (!pathname.startsWith('/') || pathname.length > 2048 || pathname.includes('//')) return;
+  // The static API index wins over [slug]/page, including its trailing-slash form.
+  if (pathname === '/collections/api' || pathname === '/collections/api/') return;
   const parts = pathname.split('/').filter(Boolean);
   const match = auditedRoutes.find(candidate => candidate.parts.length === parts.length &&
     candidate.parts.every((part, i) => part.startsWith(':') || part === parts[i]));

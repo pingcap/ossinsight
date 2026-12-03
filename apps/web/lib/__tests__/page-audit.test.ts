@@ -42,10 +42,11 @@ test('admitted analytics pages record a generated ID and reviewed resource field
 
 test('cacheable page paths are recognized and unrelated paths produce no page event', () => {
   expect(analyticsPage('/collections/web-frameworks/trends/')?.resource).toBe('/collections/web-frameworks/trends');
+  expect(analyticsPage('/collections/api/trends')?.route).toBe('/collections/:collectionSlug/trends');
   expect(analyticsPage('/languages/secret%20marker')?.resource).toBe('/languages/[redacted]');
   expect(analyticsPage('/analyze/acme/a%2Fb')?.resource).toBe('/analyze/acme/[redacted]');
   expect(analyticsPage('/analyze/acme/ghp_synthetic')?.resource).toBe('/analyze/acme/[redacted]');
-  for (const path of ['/api/q/activity', '/analyze-user/acme/unregistered-image', '/analyze/u/r/x', '/docs', '/privacy']) {
+  for (const path of ['/api/q/activity', '/collections/api', '/collections/api/', '/analyze-user/acme/unregistered-image', '/analyze/u/r/x', '/docs', '/privacy']) {
     expect(analyticsPage(path)).toBeUndefined();
   }
 });
@@ -108,6 +109,27 @@ test('quota denials and archive redirects do not claim a page admission', async 
   process.env.OSSINSIGHT_SITE_MODE = 'archive';
   expect((await proxy(request)).status).toBe(302);
   expect(log.mock.calls.some(([s]) => String(s).includes('web_page_admitted'))).toBe(false);
+});
+
+test.each([
+  ['/collections/api', 'public_request_denied', 429, '/collections/api/*'],
+  ['/analyze/acme/repo/twitter-image-1k31zp', 'public_request_quota_unavailable', 503, '/analyze/:owner/:repo/twitter-image-1k31zp'],
+] as const)('quota failure for %s records trusted context without resource values', async (path, event, status, route) => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  if (status === 429) mockLimit.mockResolvedValue({success: false, reset: Date.now() + 1000});
+  else mockLimit.mockRejectedValue(new Error('local-fixture-error'));
+  const request = new NextRequest('https://web.invalid' + path + '?note=local-fixture-note',
+    {headers: {'x-forwarded-for': '192.0.2.8', cookie: 'local-fixture-cookie'}});
+  const response = await proxy(request);
+  expect(response.status).toBe(status);
+  const entries = [...warn.mock.calls, ...error.mock.calls];
+  expect(entries).toHaveLength(1);
+  const record = JSON.parse(entries[0][0]);
+  expect(record).toMatchObject({event, route, method: 'GET', sourceIP: '192.0.2.8',
+    sourceIPSource: 'vercel', status, requestId: (await response.json()).requestId});
+  expect(record).not.toHaveProperty('resource');
+  expect(entries[0][0]).not.toContain('local-fixture');
 });
 
 test('a log sink failure preserves the quota-approved response', async () => {

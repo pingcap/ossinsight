@@ -8,16 +8,17 @@ beforeAll(() => {
   process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'fixture-account:4242';
   ({proxy} = require('../../../../apps/web/proxy'));
 });
+beforeEach(() => { process.env.VERCEL = '1'; });
 afterAll(() => { process.env = originalEnvironment; });
 afterEach(() => { jest.restoreAllMocks(); });
 
 test.each([
-  ['live', '/analyze-user/fixture-account', 'account_removal', 'page', 410],
-  ['archive', '/gh/user/4242', 'account_removal', 'data', 404],
-  ['archive', '/api/queries/example', 'archive_gone', 'data', 410],
-  ['archive', '/analyze-user/someone', 'archive_redirect', 'page', 302],
-  ['live', '/privacy', 'archive_only_rewrite', 'page', undefined],
-] as const)('%s %s records one policy decision', async (mode, path, decision, kind, statusCode) => {
+  ['live', '/analyze-user/fixture-account', 'account_removal', 'page', 410, '/analyze-user/:login'],
+  ['archive', '/gh/user/4242', 'account_removal', 'data', 404, '/gh/user/*'],
+  ['archive', '/api/queries/example', 'archive_gone', 'data', 410, '/api/queries/*'],
+  ['archive', '/analyze-user/someone', 'archive_redirect', 'page', 302, '/analyze-user/:login'],
+  ['live', '/privacy', 'archive_only_rewrite', 'page', undefined, '/privacy'],
+] as const)('%s %s records one policy decision', async (mode, path, decision, kind, statusCode, route) => {
   process.env.OSSINSIGHT_SITE_MODE = mode;
   const info = jest.spyOn(console, 'info').mockImplementation(() => {});
   const request = new NextRequest('https://ossinsight.io' + path + '?note=fixture-note', {
@@ -29,8 +30,18 @@ test.each([
   expect(info).toHaveBeenCalledTimes(1);
   expect(JSON.parse(info.mock.calls[0][0])).toStrictEqual({
     event: 'web_policy_decision', requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
-    method: 'HEAD', decision, kind, ...(statusCode === undefined ? {} : {statusCode}),
+    method: 'HEAD', route, sourceIP: '192.0.2.7', sourceIPSource: 'vercel', decision, kind, ...(statusCode === undefined ? {} : {statusCode}),
   });
+});
+
+test('an unconfigured self-hosted policy decision records an unavailable source', async () => {
+  delete process.env.VERCEL;
+  delete process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER;
+  process.env.OSSINSIGHT_SITE_MODE = 'live';
+  const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+  await proxy(new NextRequest('https://web.invalid/privacy', {headers: {'x-forwarded-for': '192.0.2.9'}}));
+  const record = JSON.parse(info.mock.calls[0][0]);
+  expect(record).toMatchObject({route: '/privacy', sourceIP: 'unavailable', sourceIPSource: 'unconfigured'});
 });
 
 test('a normal archive page emits no block decision', async () => {
