@@ -52,7 +52,7 @@ Use an absolute inventory path when running outside the gateway package. Existin
 | `WIDGET_ORIGIN` | Address of the widget service. Defaults to its Vercel project address. |
 | `BLOB_READ_WRITE_TOKEN` | Write credential for the operator refresh command. Existing gateways can still derive their public read URL from an attached store token. |
 | `SNAPSHOT_BASE_URL` | Set the public Blob base URL on the gateway so it can read existing snapshots without a write credential. |
-| `SUPPRESSED_GITHUB_ACCOUNTS` | Optional. `login:id,login:id` pairs for accounts whose owners asked to be removed. Their widgets and pages return 404. Deploy the same list to the web app, API server and gateway. Reload those deployments after changing the list and invalidate any previously cached public pages or images. Keep the list out of the repository. |
+| `SUPPRESSED_GITHUB_ACCOUNTS` | Optional. `login:id,login:id` pairs for accounts whose owners asked to be removed. Their pages are withheld. Thumbnails use the unavailable response for the current operating mode. Deploy the same list to the web app, API server and gateway. Reload those deployments after changing the list and invalidate any previously cached public pages or images. Keep the list out of the repository. |
 
 ## Shutdown day
 
