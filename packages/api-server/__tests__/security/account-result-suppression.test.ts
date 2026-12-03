@@ -39,6 +39,12 @@ test('v1 filters upstream rows and counts while suppression applies before a tar
   registerRequestAudit(app);
   app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 100, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000} as any);
   app.decorate('redis', {eval: jest.fn(async () => [1, 60000])} as any);
+  const repository = jest.fn(async (_sql: string, [name]: string[]) => {
+    const row = name === 'example/project' ? {repoId: 1, repoName: name, owner_id: 41, owner_login: 'example'}
+      : name === 'renamed/project' ? {repoId: 2, repoName: name, owner_id: 42, owner_login: 'renamed'} : undefined;
+    return [row ? [row] : []];
+  });
+  app.decorate('repoService', new RepoService({query: repository} as any));
   const request = jest.fn(async () => ({status: 200, headers: {etag: 'old-fixture', 'vercel-cdn-cache-control': 'max-age=60'}, data: {type: 'sql_endpoint',data: {
     rows: [{id: 42, login: 'renamed-fixture'}, {id: 23, login: 'visible'}], columns: [{col:'id'},{col:'login'}], result: {row_count: 2},
   }}}));
@@ -51,6 +57,12 @@ test('v1 filters upstream rows and counts while suppression applies before a tar
     expect(publicResult.headers['vercel-cdn-cache-control']).toBe('no-store');
     expect(publicResult.headers.etag).toBeUndefined();
     expect((await app.inject('/v1/repos/removed-fixture/project/issue_creators')).statusCode).toBe(404);
+    const hidden = await app.inject('/v1/repos/renamed/project/issue_creators');
+    const absent = await app.inject('/v1/repos/absent/project/issue_creators');
+    expect(hidden.statusCode).toBe(404);
+    expect(hidden.json().message).toBe(absent.json().message);
+    repository.mockRejectedValueOnce(new Error('private connection details'));
+    expect((await app.inject('/v1/repos/example/project/issue_creators')).statusCode).toBe(503);
     expect(request).toHaveBeenCalledTimes(1);
   } finally {await app.close();}
 });

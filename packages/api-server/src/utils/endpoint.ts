@@ -59,7 +59,16 @@ export function proxyGet(
         throw new APIError(404, 'Resource not found.');
       }
       const pathname = targetURL.split('?')[0];
-      const collectionId = (req.params as Record<string, unknown>).collection_id;
+      const {owner, repo, collection_id: collectionId} = req.params as Record<string, unknown>;
+      if (suppression.hasSuppressedAccounts && typeof owner === 'string' && typeof repo === 'string') {
+        try {
+          await app.repoService.getRepoId(owner, repo);
+        } catch (error) {
+          if (error instanceof APIError && error.statusCode === 400) throw error;
+          if (error instanceof APIError && error.statusCode === 404) throw new APIError(404, 'Resource not found.');
+          throw new APIError(503, 'Repository visibility unavailable.');
+        }
+      }
       if (collectionId !== undefined) await app.collectionService.assertPublicCollection(collectionId);
 
       // Star-data incident gate (see ./data-quality). proxyGet talks to TiDB

@@ -17,6 +17,7 @@ import {DateTime} from 'luxon';
 import CacheBuilder from '../../src/core/cache/CacheBuilder';
 import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
 import {GithubService, RECOMMEND_REPO_LIST_1_KEYWORD, UserType} from '../../src/plugins/services/github-service';
+import {RepoService} from '../../src/plugins/services/repo-service';
 import {proxyGet} from '../../src/utils/endpoint';
 import {APIError} from '../../src/utils/error';
 import {errorHandler} from '../../src/utils/http/error-handler';
@@ -116,6 +117,33 @@ test('curated repository suggestions resolve current ownership in the database b
       {id: transferred.id, fullName: 'visible/new-name'},
     ]);
   } finally {
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
+  }
+});
+
+test('a repository transfer is checked before the public Data Service sees the next request', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'former-fixture:91123';
+  const app = Fastify();
+  try {
+    await pool.execute('INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org) VALUES(?,?,?,?,0)',
+      [91121, 'visible/fixture', 91122, 'visible']);
+    const upstream = jest.fn(async () => ({status: 200, headers: {}, data: {data: {rows: [{total: 1}]}}}));
+    app.setErrorHandler(errorHandler);
+    await app.register(mysqlPlugin, {promise: true, uri: getTestDatabase().url(), connectionLimit: 2});
+    app.decorate('repoService', new RepoService(app.mysql));
+    app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 10, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 20} as any);
+    app.decorate('redis', {eval: async () => [1, 60000]} as any);
+    app.decorate('tidbDataService', {request: upstream} as any);
+    await app.register(async scope => proxyGet(scope, {}, {}), {prefix: '/v1/repos/:owner/:repo/issue_creators'});
+    expect((await app.inject('/v1/repos/visible/fixture/issue_creators')).statusCode).toBe(200);
+    await pool.execute('UPDATE github_repos SET repo_name=?, owner_id=?, owner_login=? WHERE repo_id=?',
+      ['renamed/fixture', 91123, 'renamed', 91121]);
+    expect((await app.inject('/v1/repos/renamed/fixture/issue_creators')).statusCode).toBe(404);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  } finally {
+    await app.close();
     if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
     else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
   }
