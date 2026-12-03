@@ -36,8 +36,7 @@ Repository MDX compiled by Fumadocs remains reviewed application code.
 HTML receives a fresh CSP nonce from Proxy. Next, the theme provider and JSON-LD
 use the same nonce; production disallows arbitrary inline scripts and eval.
 The root layout reads request headers, so HTML now renders dynamically and is
-not cached by browsers or CDNs. Static assets, feeds, search and Markdown exports
-retain their existing cache behavior. These docs routes do not query TiDB.
+not cached by browsers or CDNs. Static assets remain cacheable. These docs routes do not query TiDB.
 
 The policy permits the owned production asset origin, local media and YouTube
 frames. The web app's rewrites preserve the docs deployment's CSP. Verify
@@ -46,3 +45,21 @@ including theme initialization, navigation, anchors and media.
 
 Run `pnpm --filter docs test:security` for malicious HTML fixtures and the current
 blog corpus. The API security suite also tests the actual docs Proxy. Both suites run in the security workflow.
+
+## HTTP route audit
+
+Search, RSS and the Markdown exports record a structured `docs_route_response`
+with a fixed route template, method, HTTP status, handler duration, request ID
+and client address. The response carries the same fresh ID. Use the platform
+access log for the final transfer outcome, including redirects, rejected methods
+and interrupted downloads. Source URLs, search terms and error text are omitted.
+
+Vercel supplies the client IP header. On a self-hosted installation, restrict
+the origin to a trusted gateway that overwrites a dedicated header, then name
+that header in `AUDIT_TRUSTED_CLIENT_IP_HEADER`. Missing or invalid addresses
+are recorded as `unavailable`. Check address coverage in the deployment logs.
+
+These six handlers run for each request, including HEAD. Their HTTP responses
+use `no-store`. Each server instance shares the generated text for the full
+export across requests and refreshes its RSS document hourly. Failed renders
+can be retried. The two fixed caches contain public document content only.
