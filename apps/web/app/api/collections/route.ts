@@ -1,3 +1,5 @@
+import {APIError} from '@/lib/data-service';
+import {createApiErrorResponse} from '@/lib/server/responses';
 import {withRequestAudit} from '@/lib/server/route-audit';
 import {
   jsonDataResponse,
@@ -25,14 +27,19 @@ async function handleGET(req: Request) {
     return jsonDataResponse(data);
   }
 
-  const result = await searchCollections({
-    keyword,
-    page: searchParams.get('page') ?? undefined,
-    pageSize: searchParams.get('pageSize') ?? undefined,
-    sort,
-  });
+  try {
+    const result = await searchCollections({
+      keyword,
+      page: searchParams.get('page') ?? undefined,
+      pageSize: searchParams.get('pageSize') ?? undefined,
+      sort,
+    });
 
-  return jsonResponse(result);
+    return jsonResponse(result);
+  } catch (error) {
+    if (error instanceof APIError && error.statusCode === 400) return createApiErrorResponse(error);
+    throw error;
+  }
 }
 
 export const GET = withRequestAudit('GET /api/collections', handleGET);

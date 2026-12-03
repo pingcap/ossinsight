@@ -5,6 +5,7 @@ import {
   normalizeCollectionSort,
   searchCollections,
 } from '@/lib/server/internal-api';
+import {normalizeSearchKeyword} from '@/lib/server/search-keyword';
 import type { Metadata } from 'next';
 import { BreadcrumbListJsonLd, ItemListJsonLd } from '@/components/json-ld';
 import { toCollectionSlug } from '@/lib/collections';
@@ -60,6 +61,19 @@ export default async function CollectionsPage({
 }) {
   const resolvedSearchParams = await searchParams;
   const keyword = getSingleSearchParam(resolvedSearchParams.q) ?? getSingleSearchParam(resolvedSearchParams.keyword) ?? '';
+  if (normalizeSearchKeyword(keyword, 'collection') === null) {
+    return (
+      <section className="mx-auto max-w-xl px-6 py-12" aria-labelledby="collection-search-title">
+        <h1 id="collection-search-title" className="mb-4 text-2xl font-semibold">Search collections</h1>
+        <form action="/collections" method="get" className="flex flex-wrap items-center gap-2">
+          <label htmlFor="collection-search">Collection name</label>
+          <input id="collection-search" name="q" className="rounded border px-2 py-1" maxLength={100} aria-describedby="collection-search-error" />
+          <button type="submit" className="rounded border px-3 py-1">Search</button>
+        </form>
+        <p id="collection-search-error" className="mt-3 text-sm">Enter up to 100 characters, starting with a letter or number. You can also use spaces, periods, underscores, slashes, hyphens, ampersands and parentheses.</p>
+      </section>
+    );
+  }
   const sortParam = getSingleSearchParam(resolvedSearchParams.sort);
   const sort = sortParam ? normalizeCollectionSort(sortParam) : 'recent';
   const page = getSingleSearchParam(resolvedSearchParams.page) ?? '1';
