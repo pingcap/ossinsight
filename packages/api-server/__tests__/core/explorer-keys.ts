@@ -3,6 +3,7 @@ import {DateTime} from 'luxon';
 import {createPool, Pool} from 'mysql2/promise';
 import pino from 'pino';
 import {ExplorerService} from '../../src/plugins/services/explorer-service';
+import {QuestionStatus} from '../../src/plugins/services/explorer-service/types';
 import {bootstrapTestDatabase, getTestDatabase, releaseTestDatabase} from '../helpers/db';
 
 let pool: Pool;
@@ -22,10 +23,47 @@ afterAll(async () => {
 
 test('new keys hash UTF-8 and keep question and SQL namespaces separate', () => {
   const key = service['getQueryHash'](sql);
-  expect(key).toBe(createHash('sha256').update('explorer:sql:v2\0' + sql, 'utf8').digest('hex'));
+  expect(key).toBe(createHash('sha256').update('explorer:sql:v3\0' + sql, 'utf8').digest('hex'));
   expect(key).not.toBe(service['getQueryHash'](sql.replace('  ', ' ')));
   expect(key).not.toBe(service['getQuestionHash'](sql));
   expect(service['getQuestionHash']('東京')).not.toBe(service['getQuestionHash']('大阪'));
+});
+
+test.each([undefined, 'account-policy-A'])('profile projection also protects stored answers with account policy %s', async version => {
+  const reader = new ExplorerService(pino({enabled: false}), pool, {} as any,
+    {accountPolicyVersion: version} as any, {} as any, {} as any);
+  const user = 38;
+  for (const [statement, readable] of [
+    ['SELECT COUNT(*) FROM github_events', true],
+    ['WITH profiles AS (SELECT login FROM github_users) SELECT login FROM profiles', false],
+    ['SELECT login FROM explorer_public_github_users', false],
+    ['SELECT * FROM retired_reports', false],
+  ] as const) {
+    const id = randomUUID();
+    const titleKey = reader['getQuestionHash'](id);
+    const oldHash = createHash('sha256').update('explorer:sql:v2\0');
+    if (version) oldHash.update('account-visibility\0').update(version).update('\0');
+    const previousKey = oldHash.update(statement).digest('hex');
+    await pool.execute(`INSERT INTO explorer_questions
+      (id,hash,user_id,status,title,query_sql,query_hash,result,recommended,executed_at,finished_at)
+      VALUES (UUID_TO_BIN(?),?,?,'success',?,?,?,?,1,NOW(),NOW())`,
+      [id, titleKey, user, id, statement, previousKey, JSON.stringify({fields: [], rows: [{total: 7}]})]);
+    const byId = await reader.getQuestionById(id);
+    const byTitle = await reader.getLatestQuestionByHash(titleKey, 60, user);
+    expect(byId?.id ?? null).toBe(readable ? id : null);
+    expect(byTitle?.id ?? null).toBe(readable ? id : null);
+    expect(await reader.getCachedSQLResult(previousKey, statement, user, 60)).toBeNull();
+    if (statement.startsWith('WITH profiles')) {
+      await pool.execute("UPDATE explorer_questions SET status = 'running', answer_summary = ? WHERE id = UUID_TO_BIN(?)",
+        [JSON.stringify({text: 'Earlier summary'}), id]);
+      const now = DateTime.utc();
+      await reader['saveQuestionResult'](id, statement, {result: {fields: [], rows: [{login: 'public-fixture'}]},
+        executedAt: now, finishedAt: now, spent: 0});
+      expect(await reader.getQuestionById(id)).toMatchObject({result: {rows: [{login: 'public-fixture'}]}, answerSummary: null});
+      expect((await reader.getCachedSQLResult(reader['getQueryHash'](statement), statement, user, 60))?.result.rows)
+        .toEqual([{login: 'public-fixture'}]);
+    }
+  }
 });
 
 test('cache hits require the original SQL and the same user', async () => {
@@ -38,6 +76,18 @@ test('cache hits require the original SQL and the same user', async () => {
   expect(await service.getCachedSQLResult(key, sql, 32, 60)).toBeNull();
   expect(await service.getCachedSQLResult(key, sql.replace('  ', ' '), 31, 60)).toBeNull();
   expect(await service.getCachedSQLResult(key, sql + ' ', 31, 60)).toBeNull();
+});
+
+test('queue preparation leaves the execution stamp for the worker that produces the result', async () => {
+  const id = randomUUID(), statement = 'SELECT login FROM github_users';
+  await pool.execute(`INSERT INTO explorer_questions (id,hash,user_id,status,title)
+    VALUES (UUID_TO_BIN(?),?,38,'sql_validating',?)`, [id, service['getQuestionHash'](id), id]);
+  const question = await service.getQuestionByIdOrError(id);
+  await service['updateQuestion']({...question, status: QuestionStatus.Waiting, querySQL: statement,
+    queryHash: service['getQueryHash'](statement)}, QuestionStatus.SQLValidating);
+  const queued = await service.getQuestionByIdOrError(id);
+  expect(queued.queryHash).toBeNull();
+  expect(queued.status).toBe(QuestionStatus.Waiting);
 });
 
 test('publication selects only earlier records for the same normalized title', async () => {

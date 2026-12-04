@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import {TiDBPlaygroundQueryExecutor} from "../../../core/executor/query-executor/TiDBPlaygroundQueryExecutor";
 import {MAX_EXPLORER_HOURLY_QUESTIONS} from '../../../env';
 import {enforceSQLPolicy} from '../../../core/playground/sql-policy';
+import {describeSQL, PUBLIC_USER_VIEW, SQLPolicyError} from '@ossinsight/sql-policy';
 import {withConnection, withTransaction} from "../../../utils/db";
 import {
     APIError,
@@ -507,8 +508,8 @@ export class ExplorerService {
         return engineValues;
     }
 
-    private getQueryHash(sql: string): string {
-        const hash = crypto.createHash('sha256').update('explorer:sql:v2\0');
+    private getQueryHash(sql: string, format: 'v2' | 'v3' = 'v3'): string {
+        const hash = crypto.createHash('sha256').update(`explorer:sql:${format}\0`);
         const version = this.playgroundQueryExecutor.accountPolicyVersion;
         if (version) hash.update('account-visibility\0').update(version).update('\0');
         return hash.update(sql, 'utf8').digest('hex');
@@ -566,7 +567,7 @@ export class ExplorerService {
 
         // A worker stamps the result only after filtered execution. Old workers finishing a queued
         // job during a rolling deployment must not inherit evidence from preparation.
-        const persistedQueryHash = this.playgroundQueryExecutor.accountPolicyVersion && !result ? null : queryHash;
+        const persistedQueryHash = result ? queryHash : null;
         const answerValue = answer !== undefined ? JSON.stringify(answer) : null;
         const planValue = result !== undefined ? JSON.stringify(plan) : null;
         const enginesValue = JSON.stringify(engines);
@@ -601,7 +602,7 @@ export class ExplorerService {
         const { result, executedAt, finishedAt, spent } = questionResult;
         const [rs] = await this.tidb.query<ResultSetHeader>(`
             UPDATE explorer_questions
-            SET status = ?, result = ?, query_hash = ?, executed_at = ?, finished_at = ?, spent = ?, hit_cache = ?
+            SET status = ?, result = ?, answer_summary = NULL, query_hash = ?, executed_at = ?, finished_at = ?, spent = ?, hit_cache = ?
             WHERE id = UUID_TO_BIN(?) AND status = ?
         `, [
             QuestionStatus.Success,
@@ -630,9 +631,20 @@ export class ExplorerService {
     }
 
     private hasCurrentResultPolicy(row: {result?: unknown; answerSummary?: unknown; status?: string; queryHash?: string; querySQL?: string}): boolean {
-        if (!this.playgroundQueryExecutor.accountPolicyVersion) return true;
         if (row.status !== QuestionStatus.Success && !row.result && !row.answerSummary) return true;
-        return typeof row.querySQL === 'string' && row.queryHash === this.getQueryHash(row.querySQL);
+        if (typeof row.querySQL !== 'string') return false;
+        if (row.queryHash === this.getQueryHash(row.querySQL)) return true;
+        if (row.queryHash !== this.getQueryHash(row.querySQL, 'v2')) return false;
+
+        // An older worker used the same account policy but could read the base profile table.
+        // Keep unrelated saved answers only when the parser can identify all their data sources.
+        try {
+            const {tables} = describeSQL(row.querySQL);
+            return !tables.includes('github_users') && !tables.includes(PUBLIC_USER_VIEW);
+        } catch (error) {
+            if (error instanceof SQLPolicyError) return false;
+            throw error;
+        }
     }
 
     async getQuestionById(questionId: string): Promise<Question | null> {
@@ -697,7 +709,7 @@ export class ExplorerService {
     }
 
     async getCachedSQLResult(queryHash: string, sql: string, userId: number, ttl: number): Promise<QuestionQueryResultWithChart | null> {
-        if (!queryHash || (this.playgroundQueryExecutor.accountPolicyVersion && queryHash !== this.getQueryHash(sql))) return null;
+        if (queryHash !== this.getQueryHash(sql)) return null;
         const [rows] = await this.tidb.query<any[]>(`
             SELECT result, chart, spent, executed_at AS executedAt, finished_at AS finishedAt
             FROM explorer_questions
