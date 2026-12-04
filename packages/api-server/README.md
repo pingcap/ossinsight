@@ -240,7 +240,7 @@ action and outcome. Background refresh items retain the same actor/request
 context and a batch ID; partial failures are recorded as failures. Tag audit
 records contain bounded numeric tag IDs, never question text or raw exceptions.
 
-The trusted Explorer recommendation refresh admits one batch across API replicas
+The curator-only Explorer recommendation refresh admits one batch across API replicas
 sharing Redis. An accepted request returns HTTP 200 with its batch ID and
 `started`. Concurrent requests receive 409. For one hour after completion or
 partial failure, retries return the previous batch ID and outcome. Each batch

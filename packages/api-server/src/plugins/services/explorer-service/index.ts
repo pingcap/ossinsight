@@ -1,3 +1,4 @@
+import {hasExplorerPermission} from '../../../utils/explorer-permissions';
 import {MySQLPromisePool} from "@fastify/mysql";
 import {RefreshBudget, REFRESH_LIMIT} from "./refresh-budget";
 import {Job, Queue} from "bullmq";
@@ -188,7 +189,7 @@ export class ExplorerService {
           hitCache: false,
           preceding: 0
         }
-        const limit = !batchJobId && await this.checkIfTrustedUser(userId)
+        const limit = !batchJobId && await this.hasExtendedModelQuota(userId)
           ? this.options.trustedUsersMaxQuestionsPerHour : this.options.userMaxQuestionsPerHour;
         await withTransaction(this.tidb, async (conn: Connection) => {
           if (!batchJobId) {
@@ -1378,18 +1379,13 @@ export class ExplorerService {
         }
     }
 
-    // Trusted users.
-    async checkIfTrustedUser(userId: number): Promise<boolean> {
-        const [rows] = await this.tidb.query<any[]>(`
-            SELECT user_id AS userId FROM explorer_trusted_users
-            WHERE user_id = ?
-        `, [userId]);
-        return rows.length > 0;
+    async hasExtendedModelQuota(userId: number): Promise<boolean> {
+        return hasExplorerPermission(this.tidb, userId, 'extended_model_quota');
     }
 
-    async checkIfTrustedUsersOrError(userId: number) {
-        const isTrustedUser = await this.checkIfTrustedUser(userId);
-        if (!isTrustedUser) {
+    async requireQuestionCuration(userId: number) {
+        const canCurate = await hasExplorerPermission(this.tidb, userId, 'curate_questions');
+        if (!canCurate) {
             throw new APIError(403, 'Has no permission to do this operation.');
         }
     }

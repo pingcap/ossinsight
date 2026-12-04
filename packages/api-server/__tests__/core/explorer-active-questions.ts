@@ -1,10 +1,10 @@
 import Fastify from 'fastify';
 import pino from 'pino';
-import {createPool, Pool, ResultSetHeader, RowDataPacket} from 'mysql2/promise';
+import {createConnection, createPool, Pool, ResultSetHeader, RowDataPacket} from 'mysql2/promise';
 import {TiDBPlaygroundQueryExecutor} from '../../src/core/executor/query-executor/TiDBPlaygroundQueryExecutor';
 import {ExplorerService} from '../../src/plugins/services/explorer-service';
 import {Question, QuestionStatus} from '../../src/plugins/services/explorer-service/types';
-import {bootstrapTestDatabase, releaseTestDatabase} from '../helpers/db';
+import {bootstrapTestDatabase, getTestDatabase, releaseTestDatabase} from '../helpers/db';
 
 const app = Fastify();
 let pool: Pool;
@@ -34,7 +34,7 @@ async function setStatus(question: Question, status: QuestionStatus) {
   await pool.query('UPDATE explorer_questions SET status = ? WHERE id = UUID_TO_BIN(?)', [status, question.id]);
 }
 
-test('two API instances share active slots across hours and release only terminal work', async () => {
+test('two API instances enforce active slots across hours and after a model quota upgrade', async () => {
   const owner = await user('active-quota');
   const other = await user('independent-quota');
   const services = [explorer().service, explorer().service];
@@ -45,6 +45,14 @@ test('two API instances share active slots across hours and release only termina
   expect(attempts.filter(r => r.status === 'rejected')).toMatchObject(Array.from({length: 3}, () => ({reason: {statusCode: 429}})));
   await pool.query('UPDATE explorer_questions SET created_at = NOW() - INTERVAL 2 HOUR WHERE user_id = ?', [owner]);
   await setStatus(admitted[0], QuestionStatus.Running);
+  const db = getTestDatabase();
+  const admin = await createConnection(`${db.rootUrl()}/${db.database}`);
+  try {
+    await admin.execute('INSERT INTO explorer_user_permissions (user_id, permission) VALUES (?, ?)', [owner, 'extended_model_quota']);
+  } finally {
+    await admin.end();
+  }
+  expect(await services[0].hasExtendedModelQuota(owner)).toBe(true);
   await expect(services[0].newQuestion(owner, 'Still full', true)).rejects.toMatchObject({statusCode: 429});
   await expect(services[1].newQuestion(other, 'Independent', true)).resolves.toMatchObject({userId: other});
   await setStatus(admitted[1], QuestionStatus.Success);

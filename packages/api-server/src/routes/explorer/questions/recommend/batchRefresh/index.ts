@@ -11,9 +11,8 @@ export const refreshRecommendQuestionsHandler: FastifyPluginAsyncJsonSchemaToTs 
     schema,
     preValidation: app.authenticate
   }, async function (req, reply) {
-    // Only trusted users can trigger this.
     const userId = await app.userService.getUserIdOrCreate(req);
-    await app.explorerService.checkIfTrustedUsersOrError(userId);
+    await app.explorerService.requireQuestionCuration(userId);
 
     const result = await app.explorerService.refreshRecommendQuestions({userId, requestId: req.id});
     if ('completion' in result) {

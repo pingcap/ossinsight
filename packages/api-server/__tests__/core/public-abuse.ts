@@ -11,6 +11,11 @@ import recorder from '../../src/plugins/stats/api-request-recorder';
 import {literalLikePrefix} from '../../../../apps/web/lib/server/search-keyword';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {hasExplorerPermission} from '../../src/utils/explorer-permissions';
+import {PlaygroundService} from '../../src/plugins/services/playground-service';
+import {ExplorerService} from '../../src/plugins/services/explorer-service';
+import {RefreshBudget} from '../../src/plugins/services/explorer-service/refresh-budget';
+import refreshHandler from '../../src/routes/explorer/questions/recommend/batchRefresh';
 import {randomUUID} from 'node:crypto';
 import Redis from 'ioredis';
 import {DateTime} from 'luxon';
@@ -313,4 +318,87 @@ test.each(['', 'NO_BACKSLASH_ESCAPES'])('literal LIKE prefixes remain literal un
     const [rows]: any = await connection.execute("SELECT ? LIKE CONCAT(?, '%') ESCAPE '!' AS literal_match, ? LIKE CONCAT(?, '%') ESCAPE '!' AS wildcard_match", ['owner/repo_name!%suffix', pattern, 'owner/repoXname!anything', pattern]);
     expect(rows[0]).toEqual({literal_match: 1, wildcard_match: 0});
   } finally {connection.release();}
+});
+
+
+test('an unprovisioned grants table leaves ordinary model quotas available', async () => {
+  const database = getTestDatabase();
+  const admin = await createConnection(database.rootUrl());
+  const schema = 'quota_rollout_' + randomUUID().replace(/-/g, '');
+  try {
+    await admin.query('CREATE DATABASE ??', [schema]);
+    const unprovisioned = createPool(`${database.rootUrl()}/${schema}`);
+    const unprivileged = createPool(database.analyticsUrl());
+    try {
+      for (const [connection, code] of [
+        [unprovisioned, 'ER_NO_SUCH_TABLE'], [unprivileged, 'ER_TABLEACCESS_DENIED_ERROR'],
+      ] as const) {
+        await expect(connection.query('SELECT 1 FROM explorer_user_permissions')).rejects.toMatchObject({code});
+        const playground = new PlaygroundService(connection);
+        await expect(playground.dailyQuestionLimit(71004, 30)).resolves.toBe(30);
+        await expect(hasExplorerPermission(connection, 71004, 'curate_questions')).resolves.toBe(false);
+      }
+    } finally {
+      await Promise.all([unprovisioned.end(), unprivileged.end()]);
+      await admin.query('DROP DATABASE ??', [schema]);
+    }
+  } finally { await admin.end(); }
+});
+
+
+test('Explorer curation and extended model quota can be granted and revoked independently', async () => {
+  const database = getTestDatabase();
+  const admin = await createConnection(`${database.rootUrl()}/${database.database}`);
+  const playground = new PlaygroundService(pool);
+  const app = Fastify();
+  const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: randomUUID()});
+  const explorer = new ExplorerService(app.log, pool, {} as any, {} as any, {} as any, {} as any,
+    undefined, new RefreshBudget(redis));
+  const refresh = jest.spyOn(explorer, 'refreshRecommendQuestions');
+  let actor = 71003;
+  try {
+    app.decorate('authenticate', async () => {});
+    app.decorate('userService', {getUserIdOrCreate: async () => actor} as any);
+    app.decorate('explorerService', explorer);
+    await app.register(refreshHandler, {prefix: '/refresh'});
+    const submit = () => app.inject({method: 'POST', url: '/refresh'});
+    await admin.query('INSERT INTO explorer_trusted_users VALUES (71005)');
+    await admin.query("GRANT SELECT ON ??.explorer_user_permissions TO 'executoruser'@'%'", [database.database]);
+    await admin.query('INSERT INTO explorer_user_permissions (user_id, permission) VALUES ?', [[
+      [71002, 'curate_questions'], [71003, 'extended_model_quota'],
+      [71004, 'curate_questions'], [71004, 'extended_model_quota'],
+    ]]);
+    for (const [userId, curation, extendedQuota] of [
+      [71001, false, false], [71002, true, false], [71003, false, true],
+      [71004, true, true], [71005, false, false],
+    ] as const) {
+      await expect(hasExplorerPermission(pool, userId, 'curate_questions')).resolves.toBe(curation);
+      await expect(playground.hasExtendedModelQuota(userId)).resolves.toBe(extendedQuota);
+    }
+    // A quota-only actor cannot reserve the shared batch. Both curators see the same result.
+    expect((await submit()).statusCode).toBe(403);
+    expect(refresh).not.toHaveBeenCalled();
+    actor = 71002;
+    const first = await submit();
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({status: 'started'});
+    const admitted = await refresh.mock.results[0].value;
+    if (!('completion' in admitted)) throw new Error('Missing refresh completion');
+    await admitted.completion;
+    actor = 71004;
+    const replay = await submit();
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({batchJobId: first.json().batchJobId, status: 'completed'});
+    await admin.query('DELETE FROM explorer_user_permissions WHERE user_id = ? AND permission = ?', [71004, 'curate_questions']);
+    await expect(hasExplorerPermission(pool, 71004, 'curate_questions')).resolves.toBe(false);
+    await expect(playground.hasExtendedModelQuota(71004)).resolves.toBe(true);
+    expect((await submit()).statusCode).toBe(403);
+    actor = 71005;
+    expect((await submit()).statusCode).toBe(403);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    await app.close();
+    await redis.quit();
+    await admin.end();
+  }
 });

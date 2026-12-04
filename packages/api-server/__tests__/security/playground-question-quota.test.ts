@@ -7,6 +7,12 @@ import botQuota from '../../src/routes/bot/questionToSQL/quota';
 import playground from '../../src/routes/playground/sql/generate';
 import playgroundQuota from '../../src/routes/playground/sql/generate/quota';
 
+test('unexpected database failures still reach the model quota caller', async () => {
+  const error = Object.assign(new Error('connection lost'), {code: 'PROTOCOL_CONNECTION_LOST'});
+  const service = new PlaygroundService({query: jest.fn().mockRejectedValue(error), getConnection: jest.fn()});
+  await expect(service.dailyQuestionLimit(71004, 30)).rejects.toBe(error);
+});
+
 function loadConfig(app: FastifyInstance, limit?: string) {
   return app.register(fastifyEnv, {
     schema: APIServerEnvSchema,
@@ -29,17 +35,17 @@ describe.each([
   {name: 'playground', generateRoute: playground, quotaRoute: playgroundQuota},
 ])('$name SQL generation', ({generateRoute, quotaRoute}) => {
   test.each([
-    {setting: '0', trusted: false, expected: 0},
-    {setting: '0', trusted: true, expected: 0},
-    {setting: undefined, trusted: false, expected: 30},
-    {setting: '1', trusted: false, expected: 1},
-    {setting: '1', trusted: true, expected: 2000},
-    {setting: '10000', trusted: false, expected: 10000},
-  ])('enforces and reports $expected for setting $setting and trusted=$trusted', async ({setting, trusted, expected}) => {
+    {setting: '0', extendedQuota: false, expected: 0},
+    {setting: '0', extendedQuota: true, expected: 0},
+    {setting: undefined, extendedQuota: false, expected: 30},
+    {setting: '1', extendedQuota: false, expected: 1},
+    {setting: '1', extendedQuota: true, expected: 2000},
+    {setting: '10000', extendedQuota: false, expected: 10000},
+  ])('enforces and reports $expected for setting $setting and extendedQuota=$extendedQuota', async ({setting, extendedQuota, expected}) => {
     const app = Fastify();
     const getConnection = jest.fn();
     const service = new PlaygroundService({query: jest.fn(), getConnection});
-    const trust = jest.spyOn(service, 'checkIfTrustedUser').mockResolvedValue(trusted);
+    const grant = jest.spyOn(service, 'hasExtendedModelQuota').mockResolvedValue(extendedQuota);
     jest.spyOn(service, 'countTodayQuestionRequests').mockResolvedValue(0);
     const reserve = jest.spyOn(service, 'reserveQuestion');
     const finish = jest.spyOn(service, 'finishQuestion').mockResolvedValue();
@@ -62,7 +68,7 @@ describe.each([
       expect(reserve).toHaveBeenCalledWith(7, {repo_id: 42}, 'stats', expected);
       if (expected === 0) {
         expect(result.statusCode).toBe(429);
-        expect(trust).not.toHaveBeenCalled();
+        expect(grant).not.toHaveBeenCalled();
         expect(getConnection).not.toHaveBeenCalled();
         expect(generate).not.toHaveBeenCalled();
         expect(finish).not.toHaveBeenCalled();
