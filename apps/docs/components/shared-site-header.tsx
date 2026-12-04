@@ -32,6 +32,7 @@ export function SharedSiteHeader({ archived = false }: { archived?: boolean }) {
       )}
       style={{ backgroundColor }}
       searchSlot={archived ? undefined : <HeaderAnalyzeSelector apiBase={ghApiBase} navigateTo={navigateTo} />}
+      menuAlwaysVisible={archived}
     >
       {archived ? null : <RealtimeSummary apiBase={webApiBase} />}
     </SiteHeader>
