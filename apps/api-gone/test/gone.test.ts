@@ -38,3 +38,13 @@ test('a CORS preflight gets 204 so the browser goes on to read the 410', () => {
 test('OPTIONS that is not a preflight gets 410', () => {
   assert.equal(respond('OPTIONS', false).status, 410);
 });
+
+test('the JSON notice and the bodyless responses carry the API browser headers', () => {
+  for (const [method, preflight] of [['GET', false], ['HEAD', false], ['OPTIONS', true]] as const) {
+    const { headers } = respond(method, preflight);
+    assert.equal(headers['Content-Security-Policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    assert.equal(headers['X-Content-Type-Options'], 'nosniff');
+    assert.equal(headers['X-Frame-Options'], 'DENY');
+    assert.equal(headers['Strict-Transport-Security'], 'max-age=63072000');
+  }
+});

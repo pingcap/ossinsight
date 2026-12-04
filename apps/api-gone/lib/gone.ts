@@ -18,6 +18,10 @@ const NOTICE_HEADERS: Record<string, string> = {
 
 const COMMON_HEADERS: Record<string, string> = {
   ...NOTICE_HEADERS,
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Strict-Transport-Security': 'max-age=63072000',
   // Any site that called the API from a browser can read the notice.
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Expose-Headers': 'Deprecation, Sunset, Link',
