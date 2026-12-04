@@ -95,25 +95,55 @@ test('missing ownership is never treated as an anonymous owner; malformed UUIDs 
 
 test('a cached question from a different user is never returned even if a cache adapter supplies it', async () => {
   const app = Fastify();
-  const conn = {query: jest.fn().mockResolvedValue([[], []]), commit: jest.fn(), rollback: jest.fn(), release: jest.fn()};
+  const conn = {query: jest.fn(async (sql: string) => [sql.includes('FROM sys_users') ? [{id: 17}] : [], []]), commit: jest.fn(), rollback: jest.fn(), release: jest.fn()};
   const pool = {getConnection: jest.fn().mockResolvedValue(conn)};
   const service = new ExplorerService(app.log, pool as any, {} as any, {} as any, {} as any, {} as any);
   const cached = fixture(); cached.userId = 29;
   const lookup = jest.spyOn(service, 'getLatestQuestionByHash').mockResolvedValue(cached);
-  jest.spyOn(service, 'checkIfTrustedUser').mockResolvedValue(false);
+  jest.spyOn(service, 'hasExtendedModelQuota').mockResolvedValue(false);
   jest.spyOn(service, 'countPrecedingQuestions').mockResolvedValue(0);
   const create = jest.spyOn(service as any, 'createQuestion').mockResolvedValue(undefined);
   try {
-    const result = await service.newQuestion(17, cached.title, false, true);
+    const result = await service.newQuestion(17, cached.title);
     expect(result.userId).toBe(17);
     expect(result.id).not.toBe(cached.id);
     expect(result.hitCache).toBe(false);
     expect(create).toHaveBeenCalledTimes(1);
     expect(lookup.mock.calls[0][2]).toBe(17);
     cached.userId = 17;
+    const otherTitle = await service.newQuestion(17, 'A different question');
+    expect(otherTitle.hitCache).toBe(false);
+    expect(otherTitle.id).not.toBe(cached.id);
     const owned = await service.newQuestion(17, cached.title);
     expect(owned.id).toBe(cached.id);
     expect(owned.hitCache).toBe(true);
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(2);
   } finally {await app.close();}
+});
+
+test('feedback read distinguishes a readable empty question from a missing one', async () => {
+  const pool = {query: jest.fn().mockResolvedValueOnce([[{id: null}]]).mockResolvedValueOnce([[]])};
+  const service = new ExplorerService(Fastify().log, pool as any, {} as any, {} as any, {} as any, {} as any);
+  await expect(service.getUserQuestionFeedbacks(17, id)).resolves.toEqual([]);
+  expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('q.user_id = ? OR q.recommended = 1'), [17, id, 17]);
+  await expect(service.getUserQuestionFeedbacks(17, id)).rejects.toMatchObject({statusCode: 404});
+});
+
+test('feedback changes hold the readable question lock through the transaction', async () => {
+  const conn = {
+    query: jest.fn(async (sql: string) => sql.includes('FOR UPDATE') ? [[{visible: 1}]] : [{affectedRows: 1}]),
+    commit: jest.fn(), rollback: jest.fn(), release: jest.fn(),
+  };
+  const pool = {getConnection: jest.fn(async () => conn)};
+  const service = new ExplorerService(Fastify().log, pool as any, {} as any, {} as any, {} as any, {} as any);
+  await service.replaceUserQuestionFeedback(17, id, true, 'fixture feedback');
+  await service.cancelUserQuestionFeedback(17, id, true);
+  for (const [offset, count] of [[0, 4], [4, 3]]) {
+    const statements = conn.query.mock.calls.slice(offset, offset + count).map(([query]) => query.trim());
+    expect(statements[0]).toContain('BEGIN');
+    expect(statements[1]).toContain('q.user_id = ? OR q.recommended = 1');
+    expect(statements[1]).toContain('FOR UPDATE');
+    expect(statements[2]).toContain('DELETE FROM explorer_question_feedbacks');
+  }
+  expect(conn.commit).toHaveBeenCalledTimes(2);
 });

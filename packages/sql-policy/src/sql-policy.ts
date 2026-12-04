@@ -1,3 +1,4 @@
+import {AccountRowFilter, FilterAccount} from './account-row-filter';
 import { Parser } from 'node-sql-parser/build/mysql';
 export class SQLPolicyError extends Error {}
 
@@ -32,11 +33,34 @@ export function positiveId(value: unknown): number {
   return Number(value);
 }
 
-/** Parse, authorize, and serialize. Never execute the original input on failure. */
-export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
-  if (typeof sql !== 'string' || !sql.trim() || sql.length > 32000) {
+function checkedStatement(sql: string): string {
+  if (typeof sql !== 'string' || sql.length > 32000 || !sql.trim()) {
     reject('A non-empty SQL statement of at most 32000 characters is required');
   }
+  return sql;
+}
+
+/** Parse, authorize, and serialize. Never execute the original input on failure. */
+export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
+  return authorizeSQL(checkedStatement(sql), policy);
+}
+
+/** Describe an authorized statement using only physical table names from the allowlist. */
+export function describeSQL(sql: string, policy: SQLPolicy = {}) {
+  const tables = new Set<string>();
+  const statement = authorizeSQL(checkedStatement(sql), policy, undefined, tables);
+  return {sql: statement, tables: [...tables].sort()};
+}
+
+/** Prepare an analytics statement with account visibility enforced at its source tables. */
+export function preparePlaygroundSQL(sql: string, accounts: ReadonlyArray<FilterAccount>, policy: SQLPolicy = {}) {
+  if (!accounts.length) return {sql: enforceSQLPolicy(sql, policy), values: [] as string[]};
+  const statement = checkedStatement(sql);
+  const filter = new AccountRowFilter(accounts, statement);
+  return filter.prepare(authorizeSQL(statement, policy, filter));
+}
+
+function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter, tables?: Set<string>): string {
   const parser = new Parser();
   let ast: any;
   try {
@@ -63,6 +87,9 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
     if (Array.isArray(node)) {
       node.forEach(item => visit(item, ctes));
       return;
+    }
+    if (filter && node.type === 'origin' && node.value === '?') {
+      reject('The playground accepts fully specified queries without bind parameters');
     }
     if (node.type === 'param') {
       const name = node.value;
@@ -97,7 +124,7 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
       ctes = new Set(ctes);
       for (const cte of node.with ?? []) {
         const name = cte.name?.value?.toLowerCase();
-        if (!name || cte.recursive || PUBLIC_ANALYTICS_TABLES.has(name) || ctes.has(name)) {
+        if (!name || cte.recursive || PUBLIC_ANALYTICS_TABLES.has(name) || filter?.isReserved(name) || ctes.has(name)) {
           reject('Invalid or shadowed common table expression');
         }
         // A CTE can reference earlier CTEs, not itself or a later CTE. Treating
@@ -108,8 +135,14 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
       for (const from of node.from ?? []) {
         if (from.table) {
           const name = from.table.toLowerCase();
+          // Capture the requested source before a projection or row filter rewrites it.
+          if (tables && PUBLIC_ANALYTICS_TABLES.has(name)) tables.add(name);
           if (!PUBLIC_ANALYTICS_TABLES.has(name) && !ctes.has(name)) {
             reject('Only public analytics tables are allowed');
+          }
+          if (filter && PUBLIC_ANALYTICS_TABLES.has(name)) {
+            from.as = from.as || from.table;
+            from.table = filter.source(name);
           }
         } else if (!from.expr?.ast) {
           reject('Unsupported SQL data source');

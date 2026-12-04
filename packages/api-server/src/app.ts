@@ -1,5 +1,5 @@
 import AutoLoad, { AutoloadPluginOptions } from '@fastify/autoload';
-import { FastifyPluginAsync, FastifyServerOptions, RawServerDefault } from 'fastify';
+import { FastifyPluginAsync, FastifyServerOptions, LogController, RawServerDefault } from 'fastify';
 import { APIServerEnvSchema } from './env';
 import { JsonSchemaToTsProvider } from '@fastify/type-provider-json-schema-to-ts';
 import fastifyEnv from '@fastify/env';
@@ -14,8 +14,9 @@ export type AppOptions = {
 } & Partial<AutoloadPluginOptions>;
 
 // Pass --options via CLI arguments in command to enable these options.
-const options: AppOptions & Pick<FastifyServerOptions, 'trustProxy'> = {
+const options: AppOptions & Pick<FastifyServerOptions, 'trustProxy' | 'logController'> = {
   trustProxy: process.env.TRUSTED_PROXY_CIDRS?.split(',').map(value => value.trim()).filter(Boolean) || false,
+  logController: new LogController({disableRequestLogging: true}),
 }
 
 export interface AppConfig {
@@ -49,6 +50,10 @@ export interface AppConfig {
   TIDB_CLOUD_DATA_SERVICE_PUBLIC_KEY: string;
   TIDB_CLOUD_DATA_SERVICE_PRIVATE_KEY: string;
   PUBLIC_API_HOURLY_RATE_LIMIT: number;
+  PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: number;
+  PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: number;
+  GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE: number;
+  GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE: number;
 }
 
 declare module 'fastify' {

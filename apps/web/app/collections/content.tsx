@@ -227,6 +227,7 @@ function CollectionsToolbar({
       <div className="relative w-full min-w-[220px] sm:w-[240px]">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7c7c7c]" />
         <Input
+          maxLength={100}
           value={draftKeyword}
           onChange={(event) => setDraftKeyword(event.target.value)}
           placeholder="Search..."

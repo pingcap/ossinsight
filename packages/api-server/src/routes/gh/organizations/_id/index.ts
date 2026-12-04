@@ -1,3 +1,4 @@
+import { githubIdSchema } from '@ossinsight/types';
 import { FastifyPluginAsync } from 'fastify';
 
 interface IParams {
@@ -10,7 +11,7 @@ export const schema = {
     required: ['id'],
     properties: {
       id: {
-        type: 'number',
+        ...githubIdSchema,
         description: 'The id of the organization.',
       }
     }
@@ -21,7 +22,7 @@ const root: FastifyPluginAsync = async (app, opts): Promise<void> => {
   app.get<{
     Params: IParams;
   }>('/', { schema }, async function (req, reply) {
-    const res = await app.githubService.getOrganizationByID(req.params.id);
+    const res = await app.githubService.getOrganizationByID(req.params.id, req.ip);
     reply.send(res);
   })
 }

@@ -2,6 +2,8 @@
 
 /**
  * Load a single collection YAML into the database.
+ * DATABASE_URL must name a dedicated publisher account and the target database
+ * (OSSINSIGHT_DATABASE, or gharchive_dev when omitted).
  *
  * Usage:
  *   node scripts/load-collection.mjs <collection-id>
@@ -11,7 +13,8 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import {collectionStore, validateCollection, parseCollectionYaml} from './lib/collection-store.mjs';
+import { collectionConnectionOptions } from './lib/collection-connection.mjs';
+import {collectionStore, parseCollectionYaml} from './lib/collection-store.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
@@ -44,8 +47,7 @@ if (!file) {
   process.exit(1);
 }
 
-const yml = parseCollectionYaml(readFileSync(join(collectionsDir, file), 'utf-8'));
-validateCollection(yml, targetId);
+const yml = parseCollectionYaml(readFileSync(join(collectionsDir, file), 'utf-8'), targetId);
 console.log(`\nCollection: ${yml.name} (id: ${yml.id})`);
 console.log(`YAML items: ${yml.items.length}`);
 yml.items.forEach(n => console.log(`  ${n}`));
@@ -69,10 +71,7 @@ if (!connect) {
   console.error('Cannot find @tidbcloud/serverless. Run: npm ci --prefix ops/collection-sync --ignore-scripts');
   process.exit(1);
 }
-const db = connect({
-  url: process.env.DATABASE_URL,
-  database: process.env.OSSINSIGHT_DATABASE || 'gharchive_dev',
-});
+const db = connect(collectionConnectionOptions(process.env));
 
 const store = collectionStore(db);
 

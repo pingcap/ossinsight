@@ -16,6 +16,8 @@ import path from "path";
  * `configs/data-quality/star-incident-queries.json`, shared with the web app.
  */
 
+export const EVENT_COVERAGE_WARNING = '199 - "degraded data: event-derived counts are lower bounds"';
+
 export type QueryDataQuality = 'blocked' | 'tainted' | 'ok';
 
 interface StarIncidentQueryLists {
@@ -83,7 +85,11 @@ function loadStarIncidentQueryLists(): StarIncidentQueryLists {
       `[data-quality] Failed to load ${STAR_INCIDENT_CONFIG_PATH}; falling back to the compiled-in blocked list.`,
       err
     );
-    return { active: true, blocked: [...FALLBACK_BLOCKED], tainted: [] };
+    return {
+      active: true,
+      blocked: [...FALLBACK_BLOCKED],
+      tainted: ['analyze-commits-time-distribution', 'analyze-people-code-contribution-rank'],
+    };
   }
 }
 
@@ -147,9 +153,11 @@ const PUBLIC_API_BLOCKED = new Set<string>([
 ]);
 
 const PUBLIC_API_TAINTED = new Set<string>([
+  '/repos/issue_creators',
   '/repos/issue_creators/history',
   '/repos/issue_creators/countries',
   '/repos/issue_creators/organizations',
+  '/repos/pull_request_creators',
   '/repos/pull_request_creators/history',
   '/repos/pull_request_creators/countries',
   '/repos/pull_request_creators/organizations',

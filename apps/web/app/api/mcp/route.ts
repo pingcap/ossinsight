@@ -13,10 +13,10 @@ import type {
   CollectionRankRange,
 } from '@/lib/collections';
 import { isStarRankingDegraded, STAR_DATA_INCIDENT } from '@/lib/data-quality';
-import { DegradedDataError } from '@/lib/data-service';
+import { APIError, DegradedDataError } from '@/lib/data-service';
 
 export const runtime = 'edge';
-export const revalidate = 300; // 5 min cache
+export const dynamic = 'force-dynamic';
 
 const RESPONSE_HEADERS = {
   'Content-Type': 'application/json',
@@ -187,6 +187,7 @@ async function handleGET(req: Request) {
       return degraded(error.message);
     }
 
+    if (action === 'search' && error instanceof APIError && error.statusCode === 400) return err(error.publicMessage);
     return err('Internal server error', 500);
   }
 }

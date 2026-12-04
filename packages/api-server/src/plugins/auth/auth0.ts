@@ -1,4 +1,5 @@
 import fp from "fastify-plugin";
+import {accountSuppression, parseSuppressedAccounts} from "@ossinsight/types";
 import {APIError} from '../../utils/error';
 import '../../utils/http/request-audit';
 import FastifyAuth0 from "fastify-auth0-verify";
@@ -9,8 +10,8 @@ export interface Auth0UserInfo {
     name: string;
     picture: string;
     updated_at: string;
-    email: string;
-    email_verified: boolean;
+    email?: string;
+    email_verified?: boolean;
 }
 
 export const AUTH0_NAMESPACE = `https://ossinsight.io`;
@@ -43,6 +44,7 @@ export function parseAuth0User(user: Auth0User) {
 }
 
 export default fp(async (app) => {
+    const policy = accountSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
     const secret = app.config.AUTH0_SECRET;
     if (secret && /-----BEGIN [A-Z ]*(?:KEY|CERTIFICATE)-----/.test(secret)) {
         throw new Error('AUTH0_SECRET must be a symmetric client secret; use AUTH0_DOMAIN for public-key verification.');
@@ -94,11 +96,14 @@ export default fp(async (app) => {
             throw new APIError(401, 'Invalid authenticated identity.');
         }
         // Only assign an audit actor after signature verification succeeds.
-        request.securityActor = `auth0:${sub}`;
+        const githubId = /^github\|([0-9]+)$/.exec(sub)?.[1];
+        request.securityActor = policy.isSuppressedAccountId(githubId) ? 'auth0:[redacted]' : `auth0:${sub}`;
+        await app.userService.checkAccountStatus(request);
     };
 }, {
     name: '@ossinsight/auth0',
     dependencies: [
-        '@fastify/env'
+        '@fastify/env',
+        '@ossinsight/user-service'
     ],
 });

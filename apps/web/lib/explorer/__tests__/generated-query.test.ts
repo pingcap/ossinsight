@@ -5,7 +5,7 @@ import { listExplorerTags } from '../../server/explorer-api';
 
 const parser = new Parser();
 const originalFetch = globalThis.fetch;
-const envNames = ['EXPLORER_ANALYTICS_DATABASE_URL', 'EXPLORER_ANALYTICS_DATABASE', 'EXPLORER_DATABASE_URL', 'EXPLORER_DATABASE'] as const;
+const envNames = ['EXPLORER_ANALYTICS_DATABASE_URL', 'EXPLORER_ANALYTICS_DATABASE', 'EXPLORER_DATABASE_URL', 'EXPLORER_DATABASE', 'SUPPRESSED_GITHUB_ACCOUNTS'] as const;
 const originalEnv = Object.fromEntries(envNames.map(name => [name, process.env[name]]));
 const allowedGrant = 'GRANT SELECT ON `analytics_fixture`.`github_events` TO `fixture`@`%`';
 let statements: string[];
@@ -22,6 +22,7 @@ function reply(name: string, rows: unknown[][], session: string, type = 'VARCHAR
 }
 
 beforeEach(() => {
+  delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
   process.env.EXPLORER_ANALYTICS_DATABASE_URL = 'mysql://fixture:synthetic@analytics.example.invalid/analytics_fixture';
   process.env.EXPLORER_ANALYTICS_DATABASE = 'analytics_fixture';
   statements = [];
@@ -79,6 +80,18 @@ test.each([
   expect(result.explainResult.rows).toEqual([{ task: 'cop[tikv]' }]);
 });
 
+test('filters account rows before aggregation and returns only the public SQL', async () => {
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'fixture-private:424242';
+  const answer = await executeGeneratedExplorerPlan("SELECT '?' AS label, count(*) AS total FROM github_events");
+  expect(statements).toHaveLength(5);
+  expect(statements[4]).toContain('WITH ossinsight_visible_github_events');
+  expect(statements[4]).toContain("'424242' AS ids, 'fixture-private' AS logins");
+  expect(statements[4]).toContain("'?'");
+  expect(statements[4]).toMatch(/LIMIT 101$/);
+  expect(answer.explainResult.rows).toEqual([]);
+  expect(JSON.stringify(answer)).not.toMatch(/fixture-private|424242|ossinsight_visible_/);
+});
+
 test.each([
   'SELECT * FROM synthetic_private_table LIMIT 1',
   'SELECT * FROM explorer_questions',
@@ -119,6 +132,12 @@ test('refuses missing grants and a mismatched actual database', async () => {
   currentDatabase = 'different_database';
   await expect(executeGeneratedExplorerPlan('SELECT 1')).rejects.toThrow('does not match');
   expect(statements).toHaveLength(1);
+});
+
+test('validates the analytics connection settings before opening the SDK transport', async () => {
+  process.env.EXPLORER_ANALYTICS_DATABASE_URL = 'mysql://analytics.example.invalid';
+  await expect(executeGeneratedExplorerPlan('SELECT 1')).rejects.toThrow('explicit database');
+  expect(fixtureFetch).not.toHaveBeenCalled();
 });
 
 test('requires a separately configured analytics account without falling back to history credentials', async () => {

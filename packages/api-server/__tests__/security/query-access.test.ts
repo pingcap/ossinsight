@@ -1,11 +1,14 @@
 import Fastify from 'fastify';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import pino from 'pino';
 import {isPublicQuery, validateQueryName} from '@ossinsight/types';
 import {QueryRunner} from '../../src/core/runner/query/QueryRunner';
 import {QueryLoader} from '../../src/core/runner/query/QueryLoader';
 import {getRealClientIP} from '../../src/utils/http/forwared';
 import {errorHandler} from '../../src/utils/http/error-handler';
-import {publicDataServiceTarget} from '../../src/utils/endpoint';
+import {proxyGet, publicDataServiceTarget} from '../../src/utils/endpoint';
 import {getPublicApiDataQuality} from '../../src/utils/data-quality';
 import fallback from '../../src/routes/v1';
 
@@ -25,6 +28,25 @@ describe('named query authorization', () => {
     expect(isPublicQuery('new-query', {public: true})).toBe(true);
     for (const name of ['stats-table-ddl', 'stats-table-info', 'stats-query-records', 'stats-indexes-info']) {
       expect(isPublicQuery(name, {})).toBe(false);
+    }
+  });
+
+  test('unavailable and private catalog entries return the same public error', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'query-catalog-'));
+    try {
+      for (const name of ['private', 'incomplete']) {
+        await mkdir(join(directory, name));
+        await writeFile(join(directory, name, 'params.json'), JSON.stringify({public: false}));
+      }
+      await writeFile(join(directory, 'private', 'template.sql'), 'SELECT 1');
+      const runner = new QueryRunner(logger, {} as any, new QueryLoader(logger, directory), {} as any, {} as any);
+      for (const name of ['absent', 'private', 'incomplete']) {
+        for (const method of ['query', 'explain'] as const) {
+          await expect(runner[method](name, {})).rejects.toMatchObject({statusCode: 404, message: 'Query not found.'});
+        }
+      }
+    } finally {
+      await rm(directory, {recursive: true, force: true});
     }
   });
 
@@ -61,6 +83,7 @@ describe('public API proxy', () => {
     } finally { await app.close(); }
   });
   test.each(['issue_creators', 'pull_request_creators'])('%s statistics receive the incident marker', route => {
+    expect(getPublicApiDataQuality(`/repos/${route}`)).toBe('tainted');
     for (const suffix of ['history', 'countries', 'organizations']) {
       expect(getPublicApiDataQuality(`/repos/${route}/${suffix}`)).toBe('tainted');
     }
@@ -99,4 +122,20 @@ test('unexpected failures never disclose internal SQL, credentials or causes', a
     expect(response.json().message).toBe('Internal Server Error');
     expect(response.body).not.toMatch(/password|private_table/);
   } finally { await app.close(); }
+});
+
+test('an unavailable shared quota store prevents a Data Service request', async () => {
+  const app = Fastify();
+  app.setErrorHandler(errorHandler);
+  app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 600, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 1000, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60} as any);
+  app.decorate('redis', {eval: jest.fn().mockRejectedValue(new Error('fixture unavailable'))} as any);
+  const upstream = jest.fn();
+  app.decorate('tidbDataService', {request: upstream} as any);
+  await app.register(async scope => proxyGet(scope, {}, {}), {prefix: '/v1/repos/:owner/:repo/issue_creators'});
+  try {
+    const response = await app.inject('/v1/repos/example/project/issue_creators');
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(upstream).not.toHaveBeenCalled();
+  } finally {await app.close();}
 });

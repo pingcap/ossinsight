@@ -1,3 +1,5 @@
+import Fastify from 'fastify';
+import namedQueries from '../../src/routes/q';
 import {randomUUID} from 'crypto';
 import {readFileSync} from 'fs';
 import {resolve} from 'path';
@@ -37,13 +39,15 @@ test('anonymous trending cache miss cannot execute or persist the heavy catalog 
   expect(metadata.query).not.toHaveBeenCalled();
 });
 
-test.each([false, true])('prefetched trending stays cached while collection names are refreshed (array=%s)', async array => {
+test.each([
+  {prefetchArray: false, array: false}, {prefetchArray: true, array: true}, {prefetchArray: false, array: true},
+])('prefetched trending rechecks collection names (stored array=$prefetchArray, requested array=$array)', async ({prefetchArray, array}) => {
   const rows = [{repo_id: 42, repo_name: 'example/repo', collection_names: 'old-private-name', stars: 3}];
   const cols = Object.keys(rows[0]);
   const {runner, execute, metadata, storage} = queryFixture('trending-repos', rows, cols);
   const params = array ? {format: 'array'} : {};
   metadata.execute.mockResolvedValue([[{repo_id: 42, collection_names: 'public-name'}], []] as any);
-  await runner.query('trending-repos', params, {ignoreOnlyFromCache: true, refreshCache: true});
+  await runner.query('trending-repos', prefetchArray ? {format: 'array'} : {}, {ignoreOnlyFromCache: true, refreshCache: true});
   expect(storage.size).toBe(1);
   const first = await runner.query('trending-repos', params);
   expect(first.data[0][array ? 2 : 'collection_names']).toBe('public-name');
@@ -197,3 +201,27 @@ test('worker-specific deadlines still apply to direct and shadow executions', as
     expect(conn.execute.mock.calls.some(([input]: any[]) => (typeof input === 'string' ? input : input.sql) === 'SET SESSION max_execution_time = 60000')).toBe(true);
   }
 });
+
+
+test.each(['analyze-people-code-contribution-rank', 'analyze-commits-time-distribution'])(
+  'named query %s labels captured push counts on fresh and cached reads', async name => {
+    jest.mocked(quality.getQueryDataQuality).mockRestore();
+    const {runner, execute} = queryFixture(name, [{events: 3}], ['events']);
+    const api = Fastify();
+    api.decorate('queryRunner', runner);
+    api.decorate('statsService', {addQueryStatsRecord: async () => undefined} as any);
+    await api.register(namedQueries, {prefix: '/q'});
+    const search = name === 'analyze-people-code-contribution-rank' ? '?repoId=42&excludeBots=true' : '?repoId=42';
+    try {
+      for (let i = 0; i < 2; i++) {
+        const response = await api.inject({url: '/q/' + name + search});
+        expect(response.statusCode).toBe(200);
+        expect(response.headers.warning).toContain('lower bounds');
+        expect(response.json()).toMatchObject({data: [{events: 3}], data_quality: {status: 'degraded'}});
+      }
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      await api.close();
+    }
+  },
+);

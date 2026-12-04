@@ -1,7 +1,11 @@
+import {accountSuppression, parseSuppressedAccounts} from '@ossinsight/types';
 import {APIError} from "./error";
 import {FastifyInstance} from "fastify";
 import {responseHeaders} from './response-headers';
+import {getRealClientIP} from './http/forwared';
+import {consumeDataServiceQuota} from './public-quota';
 import {
+  EVENT_COVERAGE_WARNING,
   STAR_DATA_INCIDENT_MARKER,
   STAR_DATA_UNAVAILABLE_MARKER,
   getPublicApiDataQuality,
@@ -35,6 +39,8 @@ export function proxyGet(
   opts: Record<any, any>,
   schema: Record<any, any>
 ) {
+    const accounts = parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS);
+    const suppression = accountSuppression(accounts);
     app.get('/', {
       config: {
         rateLimit: {
@@ -50,8 +56,20 @@ export function proxyGet(
 
       // Derive the credentialed upstream route only from our registered template.
       const targetURL = publicDataServiceTarget(req.routeOptions.url || '', req.query as any, req.params as any);
+      if (suppression.hasSuppressedParameter({...req.query as object, ...req.params as object})) {
+        throw new APIError(404, 'Resource not found.');
+      }
       const pathname = targetURL.split('?')[0];
-      const collectionId = (req.params as Record<string, unknown>).collection_id;
+      const {owner, repo, collection_id: collectionId} = req.params as Record<string, unknown>;
+      if (suppression.hasSuppressedAccounts && typeof owner === 'string' && typeof repo === 'string') {
+        try {
+          await app.repoService.getRepoId(owner, repo);
+        } catch (error) {
+          if (error instanceof APIError && error.statusCode === 400) throw error;
+          if (error instanceof APIError && error.statusCode === 404) throw new APIError(404, 'Resource not found.');
+          throw new APIError(503, 'Repository visibility unavailable.');
+        }
+      }
       if (collectionId !== undefined) await app.collectionService.assertPublicCollection(collectionId);
 
       // Star-data incident gate (see ./data-quality). proxyGet talks to TiDB
@@ -82,9 +100,22 @@ export function proxyGet(
         return;
       }
 
-      // Retrieve query result from TiDB data service.
+      const limit = app.config.PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE;
+      reply.header('X-RateLimit-Limit-Minute', limit);
+      try {
+        const budget = await consumeDataServiceQuota(app.redis, getRealClientIP(req), limit,
+          app.config.PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE);
+        reply.header('X-RateLimit-Remaining-Minute', budget.remaining);
+      } catch (error) {
+        reply.header('Cache-Control', 'no-store');
+        if (error instanceof APIError && error.statusCode === 429) reply.header('X-RateLimit-Remaining-Minute', 0);
+        throw error;
+      }
+
+      // Each upstream call spends one reservation, including calls that fail.
       const res = await app.tidbDataService.request(targetURL);
       delete res.headers['transfer-encoding'];
+      if (pathname === '/collections/repos') res.headers['cache-control'] = 'no-store';
       if (pathname === '/collections' || pathname === '/collections/hot') {
         const visible = await app.collectionService.getCollections();
         const ids = new Set(visible.data.map(collection => String(collection.id)));
@@ -92,6 +123,15 @@ export function proxyGet(
         const rows = res.data.data.rows.filter((row: any) => ids.has(String(row.id ?? row.collection_id)));
         res.data = {...res.data, data: {...res.data.data, rows, result: {...res.data.data.result, row_count: rows.length}}};
         delete res.headers['content-length'];
+      }
+
+      if (accounts.length && res.status >= 200 && res.status < 300) {
+        const body = res.data?.data;
+        if (!Array.isArray(body?.rows)) throw new APIError(502, 'Invalid upstream response.');
+        const fields = Array.isArray(body.columns) ? body.columns.map((col: DataServiceResponseColumn) => col?.col) : undefined;
+        const rows = suppression.visibleRows(body.rows, fields);
+        res.data = {...res.data, data: {...body, rows, result: {...body.result, row_count: rows.length}}};
+        for (const header of ['content-length', 'content-md5', 'etag', 'last-modified']) delete res.headers[header];
       }
 
       if (dataQuality === 'tainted') {
@@ -102,7 +142,7 @@ export function proxyGet(
         reply
           .code(res.status)
           .headers(responseHeaders(res.headers))
-          .header('Warning', '199 - "degraded data: event-derived counts are lower bounds"')
+          .header('Warning', EVENT_COVERAGE_WARNING)
           .serializer((payload: unknown) => JSON.stringify(payload))
           .send(body);
         return;

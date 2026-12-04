@@ -1,5 +1,5 @@
 import { corsHeaders } from '@/lib/cors';
-import { isGitHubOwner, isGitHubLogin, isGitHubRepository } from '@ossinsight/types';
+import { repositoryOwnersSQL, visibleRecommendations, type RepositoryOwnerRow, isGitHubOwner, isGitHubLogin, isGitHubRepository } from '@ossinsight/types';
 import orgsRecommendList from '@/lib/github-search/recommend/orgs-list.json';
 import reposRecommendList1 from '@/lib/github-search/recommend/repos-list-1.json';
 import reposRecommendList2 from '@/lib/github-search/recommend/repos-list-2.json';
@@ -18,7 +18,7 @@ import {
 import { explainQuery, runQuery } from '@/lib/data-service/routes';
 import { executeOneRow, executeRows } from '@/lib/data-service/query';
 import {normalizeSearchKeyword, literalLikePrefix} from './search-keyword';
-import { isSuppressedAccountId, isSuppressedLogin, isSuppressedRepoName } from '@/lib/suppressed-profiles';
+import { hasSuppressedAccounts, isVisibleRepository, isSuppressedAccountId, isSuppressedLogin, isSuppressedRepoName } from '@/lib/suppressed-profiles';
 
 type RepoRecommendItem = {
   id: number;
@@ -114,7 +114,7 @@ export async function getRepoById(id: number | string, signal?: AbortSignal): Pr
     signal,
   );
 
-  if (!row) {
+  if (!row || isSuppressedAccountId(row.owner_id) || isSuppressedLogin(row.owner_login) || isSuppressedRepoName(row.full_name)) {
     return null;
   }
 
@@ -163,7 +163,7 @@ export async function getRepoByName(owner: string, repo: string, signal?: AbortS
     signal,
   );
 
-  if (!row) {
+  if (!row || isSuppressedAccountId(row.owner_id) || isSuppressedLogin(row.owner_login) || isSuppressedRepoName(row.full_name)) {
     return null;
   }
 
@@ -178,7 +178,7 @@ export async function getRepoByName(owner: string, repo: string, signal?: AbortS
 
 export async function getUserById(id: number | string, signal?: AbortSignal) {
   if (isSuppressedAccountId(id)) return null;
-  return executeOneRow<{
+  const row = await executeOneRow<{
     id: number;
     login: string;
     type: 'User' | 'Organization' | 'Bot';
@@ -206,12 +206,13 @@ export async function getUserById(id: number | string, signal?: AbortSignal) {
     { id: Number(id) },
     signal,
   );
+  return row && !isSuppressedLogin(row.login) && !isSuppressedAccountId(row.id) ? row : null;
 }
 
 export async function getUserByLogin(username: string, signal?: AbortSignal) {
   if (!isGitHubLogin(username)) return null;
   if (isSuppressedLogin(username)) return null;
-  return executeOneRow<{
+  const row = await executeOneRow<{
     id: number;
     login: string;
     type: 'User' | 'Organization' | 'Bot';
@@ -239,6 +240,7 @@ export async function getUserByLogin(username: string, signal?: AbortSignal) {
     { username },
     signal,
   );
+  return row && !isSuppressedLogin(row.login) && !isSuppressedAccountId(row.id) ? row : null;
 }
 
 export async function searchRepos(keyword: string, signal?: AbortSignal) {
@@ -248,17 +250,17 @@ export async function searchRepos(keyword: string, signal?: AbortSignal) {
     return [];
   }
   if (normalizedKeyword === RECOMMEND_REPO_LIST_1_KEYWORD) {
-    return mapRecommendRepos(reposRecommendList1 as RepoRecommendItem[]);
+    return mapRecommendRepos(reposRecommendList1 as RepoRecommendItem[], signal);
   }
   if (normalizedKeyword === RECOMMEND_REPO_LIST_2_KEYWORD) {
-    return mapRecommendRepos(reposRecommendList2 as RepoRecommendItem[]);
+    return mapRecommendRepos(reposRecommendList2 as RepoRecommendItem[], signal);
   }
 
   const { rows } = await executeRows(
     `
       SELECT
         gr.repo_id AS id,
-        gr.repo_name AS fullName
+        gr.repo_name AS fullName, gr.owner_id AS ownerId, gr.owner_login AS ownerLogin
       FROM github_repos gr
       WHERE gr.is_deleted = 0
         AND (
@@ -281,7 +283,7 @@ export async function searchRepos(keyword: string, signal?: AbortSignal) {
     signal,
   );
 
-  return rows.filter((row) => !isSuppressedRepoName(row.fullName)).map((row) => ({
+  return rows.filter(row => isVisibleRepository(row.fullName, row.ownerId, row.ownerLogin)).map((row) => ({
     id: row.id,
     fullName: row.fullName,
     defaultBranchRef: { name: '' },
@@ -295,10 +297,10 @@ export async function searchUsers(keyword: string, kind: 'user' | 'org', signal?
     return [];
   }
   if (kind === 'user' && normalizedKeyword === RECOMMEND_USER_LIST_KEYWORD) {
-    return randomTake(usersRecommendList as UserRecommendItem[], 10);
+    return randomTake((usersRecommendList as UserRecommendItem[]).filter(visibleUser), 10);
   }
   if (kind === 'org' && normalizedKeyword === RECOMMEND_ORG_LIST_KEYWORD) {
-    return randomTake(orgsRecommendList as UserRecommendItem[], 10);
+    return randomTake((orgsRecommendList as UserRecommendItem[]).filter(visibleUser), 10);
   }
 
   const { rows } = await executeRows(
@@ -395,7 +397,8 @@ export async function searchCollections(
   options: CollectionSearchOptions = {},
   signal?: AbortSignal,
 ): Promise<CollectionSearchResult> {
-  const keyword = options.keyword?.trim() ?? '';
+  const keyword = normalizeSearchKeyword(options.keyword ?? '', 'collection');
+  if (keyword === null) throw new APIError('Invalid search term.', 400);
   const page = normalizePositiveInteger(options.page, 1);
   const pageSize = clamp(normalizePositiveInteger(options.pageSize, 20), 1, 100);
   const sort = normalizeCollectionSort(options.sort);
@@ -406,10 +409,10 @@ export async function searchCollections(
     FROM collections c
     WHERE c.deleted_at IS NULL
       AND c.public = 1
-      AND (:keyword = '' OR LOWER(c.name) LIKE CONCAT('%', LOWER(:keyword), '%'))
+      AND (:term = '' OR LOWER(c.name) LIKE CONCAT('%', LOWER(:term), '%') ESCAPE '!')
   `;
   const params = {
-    keyword,
+    term: literalLikePrefix(keyword),
     limit: pageSize,
     offset,
   };
@@ -457,8 +460,13 @@ export async function searchCollections(
   };
 }
 
+async function runCollectionRepoQuery(name: string, params: URLSearchParams, signal?: AbortSignal) {
+  const result = await runQuery(name, params, signal);
+  return {...result, data: result.data.filter((row: {repo_name?: string}) => !isSuppressedRepoName(row.repo_name))};
+}
+
 export async function getHotCollections(signal?: AbortSignal) {
-  return runQuery('recent-hot-collections', new URLSearchParams(), signal);
+  return runCollectionRepoQuery('recent-hot-collections', new URLSearchParams(), signal);
 }
 
 export async function listCollectionPreviewRepos(
@@ -516,7 +524,7 @@ export async function listCollectionPreviewRepos(
     signal,
   );
 
-  return rows as CollectionPreviewRepo[];
+  return rows.filter(row => !isSuppressedRepoName(row.repo_name)) as CollectionPreviewRepo[];
 }
 
 export async function explainHotCollections(signal?: AbortSignal) {
@@ -529,7 +537,7 @@ export async function getCollectionRanking(
   range: CollectionRankRange,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionRankingQueryName(metric, range), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionRankingQueryName(metric, range), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionRanking(
@@ -546,7 +554,7 @@ export async function getCollectionHistory(
   metric: CollectionMetric,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionHistoryQueryName(metric), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionHistoryQueryName(metric), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionHistory(
@@ -562,7 +570,7 @@ export async function getCollectionHistoryRank(
   metric: CollectionMetric,
   signal?: AbortSignal,
 ) {
-  return runQuery(getCollectionHistoryRankQueryName(metric), toCollectionSearchParams(collectionId), signal);
+  return runCollectionRepoQuery(getCollectionHistoryRankQueryName(metric), toCollectionSearchParams(collectionId), signal);
 }
 
 export async function explainCollectionHistoryRank(
@@ -692,7 +700,7 @@ export async function getTrendingReposByLanguage(
     { lang: language, per: period },
     signal,
   );
-  return rows as Array<{
+  return rows.filter(row => !isSuppressedRepoName(row.repo_name)) as Array<{
     repo_id: number;
     repo_name: string;
     language: string;
@@ -754,7 +762,7 @@ export async function getTrendingRepos(
     [language, period, language, period],
     signal,
   );
-  return rows as Array<{
+  return rows.filter(row => !isSuppressedRepoName(row.repo_name)) as Array<{
     repo_id: number;
     repo_name: string;
     language: string;
@@ -779,10 +787,18 @@ export async function getTopReposForSitemap(limit = 10000, signal?: AbortSignal)
     { limit },
     signal,
   );
-  return rows as Array<{ repo_name: string }>;
+  return rows.filter(row => !isSuppressedRepoName(row.repo_name)) as Array<{ repo_name: string }>;
 }
 
-function mapRecommendRepos(repos: RepoRecommendItem[]) {
+function visibleUser(user: UserRecommendItem) {
+  return !isSuppressedLogin(user.login) && !isSuppressedAccountId(user.id);
+}
+
+async function mapRecommendRepos(repos: RepoRecommendItem[], signal?: AbortSignal) {
+  if (hasSuppressedAccounts && repos.length) {
+    const {rows} = await executeRows(repositoryOwnersSQL(repos.length), repos.map(repo => repo.id), signal);
+    repos = visibleRecommendations(repos, rows as RepositoryOwnerRow[], {isSuppressedRepoName, isVisibleRepository});
+  }
   return repos.map((repo) => ({
     id: repo.id,
     fullName: repo.fullName,

@@ -1,4 +1,5 @@
 import { cache } from 'react';
+import type { DataQualityMarker, DataQualityUnavailableMarker } from '@/lib/data-quality';
 
 // React.cache only works on the server; on the client we skip it.
 const serverCache = typeof window === 'undefined' ? cache : <T extends (...args: any[]) => any>(fn: T) => fn;
@@ -74,6 +75,7 @@ export function rewriteInternalApiUrl(url: string) {
 }
 
 export interface RemoteData<T> {
+  data_quality?: DataQualityMarker | DataQualityUnavailableMarker;
   query: string;
   params: Record<string, any>;
   data: T[];

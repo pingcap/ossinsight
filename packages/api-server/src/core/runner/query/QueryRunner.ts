@@ -1,16 +1,18 @@
+import {queryRepositoriesVisible, type RepositoryOwnerRow, namedQueryCacheInput} from '@ossinsight/types';
 import {databaseCacheIdentity} from '../../cache/database-identity';
 import {createHash} from 'crypto';
 import mustache from "mustache";
 import {Logger} from "pino";
 import CacheBuilder from "../../cache/CacheBuilder";
-import { CachedData } from "../../cache/Cache";
+import { CachedData, NeedPreFetchError } from "../../cache/Cache";
+import {toCompactFormat} from "../../../utils/compact";
 import { DateTime } from "luxon";
 import {QueryLegacyParser} from "./QueryLegacyParser";
 import {QueryLiquidParser} from "./QueryLiquidParser";
 import { QueryLoader } from "./QueryLoader";
-import {Pool, QueryOptions} from "mysql2/promise";
-import {PersistConfig, QuerySchema, isPublicQuery, validateQueryName, validateCollectionId, prepareQueryParameters} from "@ossinsight/types";
-import { TiDBQueryExecutor } from "../../executor/query-executor/TiDBQueryExecutor";
+import {Pool, QueryOptions, RowDataPacket} from "mysql2/promise";
+import {accountSuppression, parseSuppressedAccounts, PersistConfig, QuerySchema, isPublicQuery, validateQueryName, validateCollectionId, prepareQueryParameters} from "@ossinsight/types";
+import { NamedQueryOptions, TiDBQueryExecutor } from "../../executor/query-executor/TiDBQueryExecutor";
 import {presetQueryTimer, measure, presetQueryCounter} from "../../../metrics";
 import {getQueryDataQuality, STAR_DATA_INCIDENT_MARKER} from "../../../utils/data-quality";
 import {APIError, QueryDataUnavailableError} from "../../../utils/error";
@@ -29,6 +31,7 @@ export interface Options {
 }
 
 export class QueryRunner {
+    private readonly suppression = accountSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
     private readonly liquidQueryParser: QueryLiquidParser;
     private readonly legacyQueryParser: QueryLegacyParser;
 
@@ -37,7 +40,8 @@ export class QueryRunner {
       private readonly cacheBuilder: CacheBuilder,
       private readonly queryLoader: QueryLoader,
       private readonly queryExecutor: TiDBQueryExecutor,
-      private readonly tidb: Pool
+      private readonly tidb: Pool,
+      private readonly caller: 'request' | 'prefetch' = 'request'
     ) {
       this.liquidQueryParser = new QueryLiquidParser();
       this.legacyQueryParser = new QueryLegacyParser();
@@ -72,7 +76,7 @@ export class QueryRunner {
         try { validateQueryName(queryName); } catch { throw new APIError(400, 'Invalid query name.'); }
         const [queryConfig, templateSQL] = await this.queryLoader.load(queryName);
         if (!queryConfig || !templateSQL) {
-          throw new Error(`Query config ${queryName} not found.`);
+          throw new APIError(404, 'Query not found.');
         }
 
         if (!options.allowPrivate && !isPublicQuery(queryName, queryConfig)) {
@@ -82,6 +86,20 @@ export class QueryRunner {
         let normalizedParams: Record<string, any>;
         try { normalizedParams = prepareQueryParameters(queryConfig.params || [], params); }
         catch { throw new APIError(400, 'Invalid query parameters.'); }
+        if (!options.allowPrivate && this.suppression.hasSuppressedParameter(normalizedParams)) {
+          throw new APIError(404, 'Query not found.');
+        }
+        if (!options.allowPrivate && this.suppression.hasSuppressedAccounts) {
+          const visible = await queryRepositoriesVisible(normalizedParams, this.suppression.isVisibleRepository, async (sql, ids) => {
+            try {
+              const [rows] = await this.tidb.execute<(RowDataPacket & RepositoryOwnerRow)[]>({sql, timeout: 5000}, ids);
+              return rows;
+            } catch {
+              throw new APIError(503, 'Repository visibility unavailable.');
+            }
+          });
+          if (!visible) throw new APIError(404, 'Query not found.');
+        }
         const collectionParameter = queryConfig.params?.find((param: {name: string; default?: unknown}) => param.name === 'collectionId');
         if (collectionParameter && !options.allowPrivate) {
           let collectionId: number;
@@ -107,12 +125,14 @@ export class QueryRunner {
         const cacheKey = this.buildCacheKey(type, queryName, queryConfig, params, templateSQL);
         const needsFreshVisibility = !collectionParameter && /\bcollections\b/i.test(templateSQL);
         const refreshProjection = type === QueryType.QUERY && needsFreshVisibility && hasCollectionProjection(queryName);
+        const effectiveCacheHours = needsFreshVisibility && !refreshProjection ? 0 : cacheHours;
         const cache = this.cacheBuilder.build(
           cacheProvider,
           cacheKey,
-          needsFreshVisibility && !refreshProjection ? 0 : cacheHours,
+          effectiveCacheHours,
           ignoreOnlyFromCache ? false : onlyFromCache,
-          refreshCache
+          refreshCache,
+          this.caller === 'prefetch' ? 'shared' : 'request'
         );
     
         const result = await cache.load(async () => {
@@ -126,11 +146,16 @@ export class QueryRunner {
 
             // Execute query.
             const start = DateTime.now();
-            const [rows, fields] = await this.queryExecutor.execute<any[]>(queryKey, {
-              sql: sql,
-              ...queryOptions,
+            // Public HTTP and socket queries share this cap. The managed
+            // prefetch queues already use budgets of 10–240 seconds.
+            const cap = this.caller === 'prefetch' ? 240_000 : 30_000;
+            const requested = queryOptions?.timeout;
+            const timeout = requested && Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, cap) : cap;
+            const bounded: NamedQueryOptions = {
+              ...queryOptions, sql, timeout, enforceStatementTimeout: true,
               rowsAsArray: params?.format === 'array',
-            });
+            };
+            const [rows, fields] = await this.queryExecutor.execute<any[]>(queryKey, bounded);
             const end = DateTime.now();
 
             // Persist the query result.
@@ -151,14 +176,33 @@ export class QueryRunner {
               data: rows,
             };
           })
+        }).catch(async error => {
+          // Older prefetch jobs usually stored object rows. Read that same
+          // result for an array response while keeping existing array entries usable.
+          if (!(error instanceof NeedPreFetchError) || !onlyFromCache || ignoreOnlyFromCache ||
+              refreshCache || type !== QueryType.QUERY || params?.format !== 'array') throw error;
+          const objectKey = this.buildCacheKey(type, queryName, queryConfig, params, templateSQL, false);
+          const objectCache = this.cacheBuilder.build(cacheProvider, objectKey, effectiveCacheHours, true);
+          const stored = await objectCache.load(async () => { throw error; });
+          if (!Array.isArray(stored.data) || !Array.isArray(stored.fields)) throw error;
+          const columns = stored.fields.map((field: {name: string} | null) => field?.name);
+          if ((stored.data.length > 0 && columns.length === 0) ||
+              new Set(columns).size !== columns.length ||
+              !columns.every(name => typeof name === 'string') ||
+              !stored.data.every(row => row && !Array.isArray(row) && typeof row === 'object' &&
+                columns.every(name => Object.prototype.hasOwnProperty.call(row, name)))) throw error;
+          return {...stored, data: toCompactFormat(stored.data, stored.fields)};
         });
 
         // Rebuild metadata from the same declared values used by the cache key.
         // This also protects old persisted entries and coalesced in-flight hits.
-        const visibleResult = refreshProjection
+        const visibleResult: CachedData<any> = refreshProjection
           ? await refreshCollectionProjection(this.tidb, queryName, result, normalizedParams)
           : result;
-        const response = {...visibleResult, params: normalizedParams};
+        const data = type === QueryType.QUERY && !options.allowPrivate
+          ? this.suppression.visibleRows(visibleResult.data, Array.isArray(visibleResult.fields) ? visibleResult.fields.map(field => field?.name) : undefined)
+          : visibleResult.data;
+        const response = {...visibleResult, data, params: normalizedParams};
         if (dataQuality === 'tainted') {
           // Attached after cache.load so the marker is never baked into the
           // cache and disappears as soon as the incident switch is turned off.
@@ -210,9 +254,9 @@ export class QueryRunner {
         return `${type}:${queryName}`;
     }
     
-    private buildCacheKey (type: QueryType, queryName: string, queryConfig: QuerySchema, params: Record<string, any>, templateSQL = ''): string {
+    private buildCacheKey (type: QueryType, queryName: string, queryConfig: QuerySchema, params: Record<string, any>, templateSQL = '', arrayRows = params?.format === 'array'): string {
         const source = databaseCacheIdentity(this.queryExecutor?.pool);
-        const context = createHash('sha256').update(JSON.stringify([process.env.NODE_ENV || 'development', source, type, queryName, queryConfig, templateSQL, this.serializeParams(queryConfig, params), params?.format === 'array'])).digest('hex');
+        const context = createHash('sha256').update(namedQueryCacheInput(process.env.NODE_ENV || 'development', source, type, queryName, queryConfig, templateSQL, this.serializeParams(queryConfig, params), arrayRows)).digest('hex');
         return `ossinsight:query:v3:${context}`;
     }
     

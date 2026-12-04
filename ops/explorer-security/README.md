@@ -4,6 +4,18 @@ Web Explorer remains in maintenance mode. The ask route returns the existing
 503 response before parsing input, rate-limit storage, model calls or SQL. This
 change is a prerequisite for a later feature rollout, not approval to enable it.
 
+## Model budget
+
+The web Explorer model budget uses `EXPLORER_RATE_LIMIT` requests per client per minute. An unset value defaults to three. Set it to zero to disable admissions, or choose a whole number from 1 through 60. An invalid setting makes the quota check return HTTP 503. The maintenance check runs before model admission.
+
+## Web catalog queries
+
+Public query aliases, EXPLAIN and collection lookups use a request-local TiDB HTTP session. The Web server sets and verifies a 30-second statement limit before submitting SQL. The HTTP request has a 35-second deadline and observes client cancellation.
+
+Positive `cacheHours` values enable an in-process cache for up to 60 seconds, 128 responses and 64 KiB per response. Zero requests a fresh result. Queries involving collection visibility or membership are served fresh. Trending continues to use its materialized snapshots and checks current public collection names on each response.
+
+A feed marked `onlyFromCache` reads the prefetch worker's existing table entry using the v3 key. The database identity, query template, catalog configuration, normalized parameters, environment and optional `QUERY_CACHE_KEY_PREFIX` must match the producer. Missing, expired or incompatible data returns HTTP 503. The Web service requires read access to the configured cache table. Only the prefetch worker publishes those entries.
+
 ## Generated SQL
 
 `executeGeneratedExplorerPlan` applies `@ossinsight/sql-policy` before opening a
@@ -71,3 +83,17 @@ still return 503 without model, database or Redis work. Existing API SQL/grant
 tests exercise the extracted policy; CI additionally runs the existing real
 TiDB executor and grant regressions. A synthetic SDK peer is not evidence of a
 successful live TiDB Cloud rollout.
+
+
+## Permission grants
+
+Apply `user-permissions.sql` to the API application database before rolling out the API. Permit the application account to read the table. The analytics query account should have no access to it.
+
+If the grants table or its table-level SELECT permission is missing, all users
+receive the standard model quota and curation is denied. Connectivity and other
+database failures still surface as errors. Verify SELECT as the API database
+user before enabling elevated access, then check each intended grant.
+
+Grant `curate_questions` to reviewers who recommend questions, edit tags, or refresh recommendations. Grant `extended_model_quota` separately to users approved for the higher Explorer and SQL-generation limits. The rows use the internal `sys_users.id`. A person needing both permissions needs two rows.
+
+The migration creates an empty table. Review each legacy `explorer_trusted_users` membership with its owner and grant the specific permissions that are still needed. A missing grant uses the regular model quota or denies the curation operation. Revoking a grant takes effect on the next permission check.

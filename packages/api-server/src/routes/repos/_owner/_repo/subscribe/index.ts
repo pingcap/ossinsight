@@ -1,5 +1,5 @@
+import { githubOwnerSchema, githubRepositorySchema } from '@ossinsight/types';
 import {FastifyPluginAsyncJsonSchemaToTs} from "@fastify/type-provider-json-schema-to-ts";
-import { Auth0User, parseAuth0User } from "../../../../../plugins/auth/auth0";
 
 export interface IParams {
     owner: string;
@@ -11,11 +11,11 @@ export const params = {
     required: ['owner', 'repo'],
     properties: {
         owner: {
-            type: 'string',
+            ...githubOwnerSchema,
             description: 'The login of the repository\'s owner, for example, `pingcap` is the `owner` part of `pingcap/tidb` repository.'
         },
         repo: {
-            type: 'string',
+            ...githubRepositorySchema,
             description: 'The repo name of the repository, for example, `tidb` is the `repo` part of `pingcap/tidb` repository.'
         },
     }
@@ -33,11 +33,7 @@ const root: FastifyPluginAsyncJsonSchemaToTs = async (app, opts): Promise<void> 
         preValidation: app.authenticate,
         schema: schema
     }, async function (req, reply) {
-        const { sub, metadata } = parseAuth0User(req.user as Auth0User);
-        const userId = await app.userService.findOrCreateUserByAccount(
-          { ...metadata, sub },
-          req.headers.authorization
-        );
+        const userId = await app.userService.getUserIdOrCreate(req);
         const { owner, repo } = req.params;
         await app.repoService.subscribeRepo(userId, owner, repo);
         reply.send();

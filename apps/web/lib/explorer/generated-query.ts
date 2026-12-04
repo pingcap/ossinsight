@@ -1,5 +1,6 @@
 import { connect, type FullResult } from '@tidbcloud/serverless';
-import { enforceSQLPolicy, validateAnalyticsGrants } from '@ossinsight/sql-policy';
+import { enforceSQLPolicy, preparePlaygroundSQL, validateAnalyticsGrants } from '@ossinsight/sql-policy';
+import { parseSuppressedAccounts, secureDatabaseURL } from '@ossinsight/types';
 import { normalizeRows } from './query';
 
 export const EXPLORER_RESULT_LIMIT = 100;
@@ -9,7 +10,10 @@ const REQUEST_TIMEOUT_MS = 15_000;
 /** The model never uses the application's question/history credentials. */
 export async function executeGeneratedExplorerPlan(statement: string, signal?: AbortSignal) {
   // One extra row tells the caller whether the visible result was truncated.
-  const sql = enforceSQLPolicy(statement, { maxRows: EXPLORER_RESULT_LIMIT + 1 });
+  const limit = { maxRows: EXPLORER_RESULT_LIMIT + 1 };
+  const sql = enforceSQLPolicy(statement, limit);
+  const accounts = parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS);
+  const prepared = accounts.length ? preparePlaygroundSQL(statement, accounts, limit) : { sql, values: [] };
   const url = process.env.EXPLORER_ANALYTICS_DATABASE_URL;
   const database = process.env.EXPLORER_ANALYTICS_DATABASE;
   if (!url || !database) {
@@ -25,15 +29,15 @@ export async function executeGeneratedExplorerPlan(statement: string, signal?: A
   try {
     controller.signal.throwIfAborted();
     const connection = connect({
-      url,
+      url: secureDatabaseURL(url, process.env.NODE_ENV === 'production'),
       database,
       // Aborting transport does not prove that a database query was cancelled;
       // the separate server-side execution limit bounds the generated SELECT.
       fetch: (input, init) => fetch(input, { ...init, signal: controller.signal }),
     });
-    const execute = async (query: string): Promise<FullResult> => {
+    const execute = async (query: string, values: string[] | null = null): Promise<FullResult> => {
       controller.signal.throwIfAborted();
-      return await connection.execute(query, null, { fullResult: true }) as FullResult;
+      return await connection.execute(query, values, { fullResult: true }) as FullResult;
     };
     const selectedDatabase = await execute('SELECT DATABASE() AS databaseName');
     const databaseRow = selectedDatabase.rows?.[0];
@@ -54,12 +58,13 @@ export async function executeGeneratedExplorerPlan(statement: string, signal?: A
     if (modes !== 'NO_ENGINE_SUBSTITUTION,STRICT_TRANS_TABLES') {
       throw new Error('Explorer database SQL mode does not match the authorization parser.');
     }
-    const result = await execute(sql);
-    const explanation = await execute(`EXPLAIN FORMAT = 'brief' ${sql}`);
+    const result = await execute(prepared.sql, prepared.values.length ? prepared.values : null);
+    // TiDB may include policy values in physical plan detail. Only publish plain query plans.
+    const explanation = prepared.values.length ? null : await execute(`EXPLAIN FORMAT = 'brief' ${sql}`);
     return {
       sql,
       queryResult: { types: result.types ?? {}, rows: normalizeRows(result) },
-      explainResult: { rows: normalizeRows(explanation) },
+      explainResult: { rows: explanation ? normalizeRows(explanation) : [] },
     };
   } finally {
     clearTimeout(timeout);

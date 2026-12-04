@@ -1,8 +1,12 @@
+import {hasExplorerPermission} from '../../../utils/explorer-permissions';
 import {Pool} from "mysql2/promise";
 import fp from "fastify-plugin";
 import {ResultSetHeader} from 'mysql2';
 import {withTransaction} from '../../../utils/db';
 import {APIError} from '../../../utils/error';
+import {MAX_PLAYGROUND_DAILY_QUESTIONS} from '../../../env';
+
+const TRUSTED_DAILY_QUESTION_LIMIT = 2000;
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -21,33 +25,9 @@ export default fp(async (app) => {
   ]
 });
 
-export interface QuestionRecord {
-  userId: number;
-  context: Record<string, any> | null;
-  question: string;
-  sql: string | null;
-  success: boolean;
-  preset: boolean;
-}
-
 export class PlaygroundService {
 
   constructor(readonly tidb: Pick<Pool, 'query' | 'getConnection'>) {
-  }
-
-  normalizeQuestion(question: string): string {
-    return question.replaceAll(/\s+/g, ' ');
-  }
-
-  async getExistedQuestion(question: string): Promise<QuestionRecord[]> {
-    question = this.normalizeQuestion(question);
-    // Notice: sql is a reserved word in TiDB.
-    const [records] = await this.tidb.query<any[]>(`
-            SELECT id, user_id AS userId, context, question, \`sql\`, success, preset, requested_at AS requestedAt
-            FROM playground_question_records pqr
-            WHERE success = true AND question = ?
-        `, [question]);
-    return records;
   }
 
   async recordQuestion(questionRecord: Record<string, any>): Promise<void> {
@@ -63,8 +43,14 @@ export class PlaygroundService {
     `, [userId, contextJSON, question, sql, success, preset]);
   }
 
+  async dailyQuestionLimit(userId: number, configuredLimit: number): Promise<number> {
+    if (configuredLimit === 0) return 0;
+    return await this.hasExtendedModelQuota(userId) ? TRUSTED_DAILY_QUESTION_LIMIT : configuredLimit;
+  }
+
   async reserveQuestion(userId: number, context: Record<string, any>, question: string, limit: number): Promise<{id: number; used: number}> {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000) throw new APIError(500, 'Invalid quota configuration.');
+    if (limit === 0) throw new APIError(429, 'SQL generation is disabled.');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PLAYGROUND_DAILY_QUESTIONS) throw new APIError(500, 'Invalid quota configuration.');
     const reservation = await withTransaction(this.tidb, async conn => {
       // Lock a stable existing row even when the user has no request records.
       const [users] = await conn.query<any[]>('SELECT id FROM sys_users WHERE id = ? FOR UPDATE', [userId]);
@@ -104,15 +90,7 @@ export class PlaygroundService {
     return result[0].count;
   }
 
-  // Trusted users.
-  // TODO: save the trusted users in playground_trusted_users table.
-
-  async checkIfTrustedUser(userId: number): Promise<boolean> {
-    const [rows] = await this.tidb.query<any[]>(`
-        SELECT user_id AS userId FROM explorer_trusted_users
-        WHERE user_id = ?
-    `, [userId]);
-    return rows.length > 0;
+  async hasExtendedModelQuota(userId: number): Promise<boolean> {
+    return hasExplorerPermission(this.tidb, userId, 'extended_model_quota');
   }
-
 }

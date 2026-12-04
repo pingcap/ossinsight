@@ -7,13 +7,17 @@ const kind = (url: string) => {
 };
 
 describe('suppressed accounts', () => {
-  it('parses login:id pairs and ignores malformed entries', () => {
+  it('parses complete login:id lists and rejects a partially invalid configuration', () => {
     expect(parseSuppressedAccounts('Example-User:4242, other:7')).toEqual([
       { login: 'example-user', id: 4242 },
       { login: 'other', id: 7 },
     ]);
     expect(parseSuppressedAccounts(undefined)).toEqual([]);
-    expect(parseSuppressedAccounts('no-id, :5, bad/login:1, name:abc')).toEqual([]);
+    expect(parseSuppressedAccounts('')).toEqual([]);
+    for (const invalid of ['bad/login:1', 'name:abc', 'name:0', 'name:9007199254740992', 'name:8:extra', '']) {
+      expect(() => parseSuppressedAccounts('private-fixture:7,' + invalid)).toThrow(
+        /^Invalid SUPPRESSED_GITHUB_ACCOUNTS entry at position 2[.]$/);
+    }
   });
 
   it('blocks the profile, organization, repository and compare pages of the account', () => {
@@ -34,6 +38,23 @@ describe('suppressed accounts', () => {
     expect(kind('/q/personal-overview?userId=4242')).toBe('data');
     expect(kind('/api/q/personal-languages?user_id=4242')).toBe('data');
     expect(kind('/api/q/orgs/overview?ownerId=4242')).toBe('data');
+  });
+
+  it('checks every organization in a named query before dispatch', () => {
+    for (const route of ['/q', '/api/q', '/api/queries']) {
+      const query = route + '/organizations/list-merged-pr-creators';
+      expect(kind(query + '?orgs=allowed&orgs=Example-User')).toBe('data');
+      expect(kind(query + '?orgs=allowed&orgs=another-org')).toBeNull();
+    }
+  });
+
+  it('compares the numeric identity used by the data route', () => {
+    for (const value of ['004242', '4242.0', '4.242e3', '0x1092']) {
+      expect(suppression.isSuppressedAccountId(value)).toBe(true);
+    }
+    for (const value of ['4243', '4242.1', 'not-a-number', '']) {
+      expect(suppression.isSuppressedAccountId(value)).toBe(false);
+    }
   });
 
   it('leaves every other request alone', () => {

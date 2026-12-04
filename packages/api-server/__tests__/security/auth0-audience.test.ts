@@ -1,20 +1,13 @@
+import {accountStatusFixture} from '../helpers/account-status';
 import Fastify from 'fastify';
 import fp from 'fastify-plugin';
-import {createHmac} from 'crypto';
+import {audience, issuer, secret, signed} from '../helpers/auth0-token';
 import auth0 from '../../src/plugins/auth/auth0';
 import {registerRequestAudit} from '../../src/utils/http/request-audit';
 import fastifyEnv from '@fastify/env';
 import {APIServerEnvSchema} from '../../src/env';
 
-const secret = 'synthetic-audience-isolation-secret-'.repeat(2);
-const audience = 'https://api.example.test/ossinsight';
-const issuer = 'https://tenant.example.test/';
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const claims = () => ({sub: 'github|17', iss: issuer, aud: audience, azp: 'web-client', exp: Math.floor(Date.now() / 1000) + 60});
-function signed(payload: object) {
-  const data = `${encode({alg: 'HS256'})}.${encode(payload)}`;
-  return `${data}.${createHmac('sha256', secret).update(data).digest('base64url')}`;
-}
 
 async function server(expectedAudience: string | null = audience) {
   const app = Fastify();
@@ -22,6 +15,7 @@ async function server(expectedAudience: string | null = audience) {
     AUTH0_AUDIENCE: expectedAudience ?? undefined, AUTH0_ALLOWED_CLIENT_IDS: ['web-client']});
   await app.register(fp(async () => {}, {name: '@fastify/env'}));
   registerRequestAudit(app);
+  await app.register(accountStatusFixture);
   await app.register(auth0);
   app.get('/private', {preValidation: app.authenticate}, async request => ({actor: request.securityActor}));
   app.get('/public', async () => ({ok: true}));
@@ -70,6 +64,7 @@ test.each([undefined, 'web-client,second-client'])('the real environment loader 
       ...(clientIds ? {AUTH0_ALLOWED_CLIENT_IDS: clientIds} : {})}});
   registerRequestAudit(app);
   try {
+    await app.register(accountStatusFixture);
     await app.register(auth0);
     app.get('/private', {preValidation: app.authenticate}, async () => ({ok: true}));
     const response = await app.inject({url: '/private', headers: {authorization: `Bearer ${signed(claims())}`}});

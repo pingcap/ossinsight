@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectionStore, validateCollection} from './collection-store.mjs';
+import {collectionStore, parseCollectionYaml, validateCollection} from './collection-store.mjs';
 
 test('all import writes separate SQL from quote, backslash and Unicode data', async () => {
   const calls = [];
@@ -33,4 +33,33 @@ test('collection metadata is bounded and matches the selected file', () => {
     assert.throws(() => validateCollection({id: 1, name: 'test', items}, '1'));
   }
   assert.throws(() => validateCollection({id: 2, name: 'test', items: []}, '1'));
+});
+
+test('new collections start private independently of the database default', async () => {
+  const calls = [];
+  const store = collectionStore({execute: async (sql, args) => { calls.push({sql, args}); return []; }});
+  await store.create(41, 'New collection');
+  assert.match(calls[0].sql, /INSERT INTO collections \(id, name, public\) VALUES \(\?, CONVERT\(UNHEX\(\?\) USING utf8mb4\), 0\)/);
+  assert.equal(calls[0].args[0], 41);
+});
+
+test('block and flow YAML produce the same repository membership', () => {
+  const expected = { id: 1, name: 'Tools: a collection', items: ['example/tools', 'example/data'] };
+  const header = 'id: 1\nname: "Tools: a collection"\n';
+  for (const list of [
+    'items: # repositories\n  - "example/tools" # maintained\n  - example/data',
+    '"items": ["example/tools", example/data]',
+  ]) {
+    assert.deepEqual(parseCollectionYaml(header + list, '1'), expected);
+  }
+});
+
+test('a sync requires a complete, nonempty collection matching its filename', () => {
+  const header = 'id: 1\nname: Tools\n';
+  for (const list of ['', 'other: [example/tools]', 'items:', 'items: []', 'items: example/tools',
+    'items: { owner: example }', 'items: [example/tools', 'items: [example/tools]\nitems: []',
+    'items: [example/tools]\n---\nitems: []']) {
+    assert.throws(() => parseCollectionYaml(header + list, '1'));
+  }
+  assert.throws(() => parseCollectionYaml(header + 'items: [example/tools]', '2'));
 });

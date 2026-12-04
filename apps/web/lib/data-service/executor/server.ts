@@ -1,43 +1,39 @@
-import { FullResult } from '@tidbcloud/serverless';
 import { Liquid } from 'liquidjs';
 import { DateTime } from 'luxon';
 import { EndpointConfig } from '../config';
-import { getTiDBConnection } from '../connection';
-import { applyLegacyQueryParameters, BIG_NUMBER_TYPES, prepareQueryContext } from './utils';
+import { executeRows } from '../query';
+import { APIError, applyLegacyQueryParameters, prepareQueryContext } from './utils';
+import {readPrefetched, readRecent, remember, resultKey} from './result-cache';
 
 const templateEngine = new Liquid();
 
-export default async function executeEndpoint (name: string, config: EndpointConfig, sqlTemplate: string, params: Record<string, any>, geo?: any, signal?: AbortSignal) {
+export default async function executeEndpoint(name: string, config: EndpointConfig, sqlTemplate: string, params: Record<string, any>, geo?: any, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const queryParams = prepareQueryContext(config, params);
+  // Collection visibility and membership can change between two requests.
+  const needsLiveCollections = config.params.some(param => param.name === 'collectionId') || /\b(?:collections|collection_items)\b/i.test(sqlTemplate);
+  const hours = config.cacheHours ?? 0;
+  if (config.onlyFromCache && (needsLiveCollections || hours === 0)) throw new APIError('A prefetched result is unavailable.', 503);
+  const key = !needsLiveCollections && (hours > 0 || config.onlyFromCache)
+    ? await resultKey(name, config, sqlTemplate, queryParams) : undefined;
+  if (config.onlyFromCache) {
+    if (!key) throw new APIError('A prefetched result is required.', 503);
+    const stored = await readPrefetched(key, config, signal);
+    signal?.throwIfAborted();
+    return {...stored, params: queryParams, geo};
+  }
+  if (key) {
+    const cached = readRecent(key);
+    signal?.throwIfAborted();
+    if (cached) return {...cached, params: queryParams, geo};
+  }
   const replacedSQL = applyLegacyQueryParameters(config, sqlTemplate, queryParams);
   const sql = await templateEngine.parseAndRender(replacedSQL, queryParams);
-
-  // Legacy SQL fragments require complete pattern/enum validation or a trusted
-  // template mapping; array text uses SQL-mode-independent hex literals.
-  const tidb = getTiDBConnection();
   const start = DateTime.now();
-  const result = await tidb.execute(sql, null, {
-    fullResult: true,
-  }) as FullResult;
-  signal?.throwIfAborted();
+  const result = await executeRows(sql, null, signal);
   const end = DateTime.now();
-  const duration = end.diff(start).as('seconds');
-
-  return {
-    params: queryParams,
-    sql: result.statement,
-    types: result.types,
-    data: result.rows!.map((row: Record<string, any>) => {
-      return Object.fromEntries(Object.entries(row).map(([key, value]) => {
-        if (BIG_NUMBER_TYPES.includes(result.types![key])) {
-          return [key, Number(value)];
-        }
-        return [key, value];
-      }));
-    }),
-    requestedAt: start.toISO(),
-    finishedAt: end.toISO(),
-    spent: duration,
-    geo: geo,
-  };
+  const value = {sql: result.statement, data: result.rows, types: result.types,
+    requestedAt: start.toISO()!, finishedAt: end.toISO()!, spent: end.diff(start).as('seconds')};
+  if (key && hours > 0) remember(key, value, hours);
+  return {...value, params: queryParams, geo};
 }

@@ -1,13 +1,12 @@
 import {validateCollectionId} from '@ossinsight/types';
 import {APIError} from '../../../utils/error';
-import CacheBuilder, { CacheProviderTypes } from "../../../core/cache/CacheBuilder";
+import {createRepositoryVisibilityFilter, RepositoryOwner} from '../../../utils/repository-visibility';
 
 import { CachedData } from "../../../core/cache/Cache";
 import { DateTime } from "luxon";
 import { RowDataPacket } from "mysql2/promise";
 import { TiDBQueryExecutor } from "../../../core/executor/query-executor/TiDBQueryExecutor";
 import fp from "fastify-plugin";
-import pino from "pino";
 import {presetQueryTimer, measure, tidbQueryCounter} from "../../../metrics";
 
 declare module 'fastify' {
@@ -17,13 +16,11 @@ declare module 'fastify' {
 }
 
 export default fp(async (fastify) => {
-    const log = fastify.log.child({ service: 'collection-service'}) as pino.Logger;
-    fastify.decorate('collectionService', new CollectionService(log, fastify.tidbQueryExecutor, fastify.cacheBuilder));
+    fastify.decorate('collectionService', new CollectionService(fastify.tidbQueryExecutor));
 }, {
   name: '@ossinsight/collection-service',
   dependencies: [
-    '@ossinsight/tidb-query-executor',
-    '@ossinsight/cache-builder'
+    '@ossinsight/tidb-query-executor'
   ]
 });
 
@@ -56,40 +53,25 @@ export class BadParamsError extends Error {
 
 export class CollectionService {
 
-  constructor(
-    readonly log: pino.Logger,
-    readonly executor: TiDBQueryExecutor,
-    public readonly cacheBuilder: CacheBuilder,
-  ) {
-  }
+  private readonly visibleRepo = createRepositoryVisibilityFilter();
+
+  constructor(readonly executor: TiDBQueryExecutor) {}
 
   async getOSDBRepoGroups() {
-    const [repos] = await this.executor.execute<Repo[]>('osdb-repos', 'select id, name, group_name from osdb_repos;');
-
-    if (Array.isArray(repos)) {
-      const repoGroupMap = new Map();
-      for (const repo of repos) {
-        if (repoGroupMap.has(repo.group_name)) {
-          const repoGroup = repoGroupMap.get(repo.group_name);
-          repo.id = parseInt(repo.id);
-          repoGroup.repos.push(repo);
-        } else {
-          repo.id = parseInt(repo.id);
-          repoGroupMap.set(repo.group_name, {
-            group_name: repo.group_name,
-            repos: [repo]
-          });
-        }
-      }
-
-      const repoGroups = []
-      for (const repoGroup of repoGroupMap.values()) {
-        repoGroups.push(repoGroup);
-      }
-      return repoGroups;
-    } else {
-      return [];
+    const [repos] = await this.executor.execute<(Repo & RepositoryOwner)[]>('osdb-repos', `
+      SELECT o.id, o.name, o.group_name, gr.owner_id, gr.owner_login
+      FROM osdb_repos o LEFT JOIN github_repos gr ON gr.repo_id = CAST(o.id AS UNSIGNED)
+    `);
+    if (!Array.isArray(repos)) return [];
+    const groups = new Map<string, Array<{id: number; name: string; group_name: string}>>();
+    for (const row of repos) {
+      if (!this.visibleRepo(row.name, row)) continue;
+      const repo = {id: parseInt(row.id), name: row.name, group_name: row.group_name};
+      const group = groups.get(row.group_name);
+      if (group) group.push(repo);
+      else groups.set(row.group_name, [repo]);
     }
+    return Array.from(groups, ([group_name, repos]) => ({group_name, repos}));
   }
 
   async getCollections(): Promise<CachedData<Collection[]>> {
@@ -111,43 +93,28 @@ export class CollectionService {
 
   async getCollectionRepos(collectionId: number): Promise<CachedData<CollectionItem[]>> {
     collectionId = await this.assertPublicCollection(collectionId);
-    const cacheKey = `collection:public-items-v2:${collectionId}`;
-    const cache = this.cacheBuilder.build(CacheProviderTypes.NORMAL_TABLE, cacheKey, 0.1);
-
-    return cache.load(async () => {
-      return await measure(presetQueryTimer, async () => {
-        const sql = `
-          SELECT ci.id, ci.collection_id, ci.repo_id, ci.repo_name
-          FROM collection_items ci JOIN collections c ON c.id = ci.collection_id
-          WHERE ci.collection_id = ? AND c.public = 1;
-        `;
-
-        try {
-          const start = DateTime.now()
-          tidbQueryCounter.labels({ query: cacheKey, phase: 'start' }).inc()
-
-          const [rows, fields] = await this.executor.execute(cacheKey, sql, [collectionId])
-
-          const end = DateTime.now()
-          tidbQueryCounter.labels({ query: cacheKey, phase: 'success' }).inc()
-
-          return {
-            params: {},
-            requestedAt: start,
-            finishedAt: end,
-            spent: end.diff(start).as('seconds'),
-            sql,
-            fields: fields,
-            data: rows
-          }
-        } catch (e) {
-          tidbQueryCounter.labels({ query: cacheKey, phase: 'error' }).inc()
-          if (e) {
-            (e as any).sql = sql
-          }
-          throw e
-        }
-      })
+    const metric = 'collection:public-items';
+    const sql = `
+      SELECT ci.id, ci.collection_id, ci.repo_id, ci.repo_name, gr.owner_id, gr.owner_login
+      FROM collection_items ci JOIN collections c ON c.id = ci.collection_id
+      LEFT JOIN github_repos gr ON gr.repo_id = ci.repo_id
+      WHERE ci.collection_id = ? AND c.public = 1 AND ci.deleted_at IS NULL
+    `;
+    return measure(presetQueryTimer, async () => {
+      const requestedAt = DateTime.now();
+      tidbQueryCounter.labels({query: metric, phase: 'start'}).inc();
+      try {
+        const [rows, columns] = await this.executor.execute<(RowDataPacket & CollectionItem & RepositoryOwner)[]>(metric, sql, [collectionId]);
+        const data = rows.filter(row => this.visibleRepo(row.repo_name, row))
+          .map(({owner_id, owner_login, ...item}) => item);
+        const fields = columns.filter(column => column.name !== 'owner_id' && column.name !== 'owner_login');
+        const finishedAt = DateTime.now();
+        tidbQueryCounter.labels({query: metric, phase: 'success'}).inc();
+        return {params: {}, requestedAt, finishedAt, spent: finishedAt.diff(requestedAt).as('seconds'), sql, fields, data};
+      } catch (error) {
+        tidbQueryCounter.labels({query: metric, phase: 'error'}).inc();
+        throw error;
+      }
     });
   }
 

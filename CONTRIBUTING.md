@@ -100,9 +100,14 @@ items:
   - <repo_name_2>
 ```
 
+New collections are private when imported. A maintainer can mark a collection
+public after reviewing its contents. Syncing its repository list preserves its
+current publication setting. A collection must contain at least one repository.
+
 You can validate your collection config locally before submitting:
 
 ```bash
+npm ci --prefix ops/collection-sync --ignore-scripts
 node scripts/verify-collection.mjs --fix-suggestions
 ```
 

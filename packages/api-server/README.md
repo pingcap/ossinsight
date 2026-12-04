@@ -69,6 +69,12 @@ as trusted. Public clients cannot choose their quota identity with IP headers.
 
 ### Public query transport limits
 
+Set the same private `SUPPRESSED_GITHUB_ACCOUNTS` list on the web and API runtimes and restart both when the list changes. Public named queries and v1 results apply it after data retrieval, including cache hits. The policy handles account IDs and logins, repository owners, and grouped contributor and participant logins. Historical aggregate counts can still include past activity. When a new query returns an account under a different column name, add its identity mapping and a response test.
+
+The authenticated `POST /q/playground` route applies configured account removals to the five public analytics sources before aggregates, joins or aliases are evaluated. The API and its shadow database reader need SELECT on repository metadata when filtering events, topics or trending repositories. Topics without resolvable repository ownership are omitted while removals are configured. The response contains the scoped SQL submitted for execution and never includes the private bind values. Database operators should restrict access to statement diagnostics, including any logging of bound parameters.
+
+The API writes structured `playground_sql` audit events at info level. Use `requestId` to join them with the HTTP access record. Each event identifies the authenticated actor, the requested scope and the SHA-256 digest of the exact UTF-8 SQL input. Operators can match a known statement by hashing its original text. An authorized query records its allowlisted source tables before execution, followed by its outcome and elapsed time. Successful queries also record the number of rows returned. Policy rejections record the digest and scope. SQL text, literals, result rows and driver error messages stay out of these events.
+
 Collection-bearing catalog results retain their configured cache and prefetch-only
 policy. Before returning cached trending/collection results, the API refreshes
 public collection names and memberships with bounded metadata lookups; revoked
@@ -79,7 +85,10 @@ SQL Playground uses a 30,000 ms default server statement limit and client timeou
 `PLAYGROUND_QUERY_SQL_TIMEOUT` accepts an integer from 1 to 60,000 milliseconds;
 invalid or zero values prevent startup. The legacy
 `PLAYGROUND_SESSION_max_execution_time` is accepted when the new setting is absent,
-with the same bounds. Other `PLAYGROUND_SESSION_*` values cannot disable the limit.
+with the same bounds and a case-insensitive variable suffix. Conflicting legacy
+aliases require an explicit timeout. Other `PLAYGROUND_SESSION_*` settings stop
+API startup. Before upgrading, remove those variables from the API deployment and
+move any required database defaults to the database administrator’s configuration.
 Explorer workers keep their bounded `EXPLORER_QUERY_SQL_TIMEOUT` setting. Smaller
 per-query timeouts apply to the server and client, including shadow connections;
 timed-out client connections are destroyed. TiDB enforces server deadlines with
@@ -99,6 +108,31 @@ only the actual reverse-proxy networks; HTTP and sockets use the same trust boun
 Export this setting in the process manager environment before starting the API;
 the server options are read before the application loads its `.env` file.
 The production start command passes `--options` to apply this trust policy.
+
+Registered public API routes share a second Redis quota before forwarding a request
+to TiDB Cloud Data Service. All replicas and clients together can forward up to
+1,000 requests per minute. Set `PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE` to a lower
+positive limit if needed. Each client network can reserve up to 60 requests per
+minute. Set `PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE` to tune this limit.
+A client can use at most half the configured shared allowance, rounded down with
+a minimum of one request. An over-limit client receives HTTP 429 before it
+spends another shared reservation. The proxy returns `X-RateLimit-Limit-Minute` and
+`X-RateLimit-Remaining-Minute`. A full shared quota returns HTTP 429 and
+`Retry-After`. If Redis is unavailable the proxy returns HTTP 503. Locally
+handled data-quality notices do not spend an upstream reservation.
+
+Public GitHub repository, user and organization searches read existing shared
+results and keep new results in the short-lived, bounded request cache. Before a
+cache miss calls GitHub, Redis limits these three routes together to five misses
+per source IP per minute and 20 across the deployment. Set
+`GITHUB_SEARCH_CLIENT_MISSES_PER_MINUTE` and `GITHUB_SEARCH_SHARED_MISSES_PER_MINUTE`
+to tune those limits. Cache hits and curated suggestions use no upstream search
+budget. A rejected miss returns HTTP 429 with a retry interval. A quota service
+failure returns HTTP 503. Review historical shared cache rows separately under
+the deployment's retention policy. Entity lookups by repository, login or ID share those
+upstream budgets with search. A known missing or private entity gets a generic
+60-second negative cache entry across API instances. Successful cache hits do
+not consume an upstream request.
 
 CORS configuration now lists exact origins. Public consumers receive no credentialed
 access. Localhost is enabled only in development. For a trusted preview, explicitly
@@ -123,6 +157,17 @@ deadlock/write-conflict retries are bounded to three attempts. The external
 UserInfo request runs outside the transaction, has a five-second deadline, cannot
 redirect its bearer token, and must return the authenticated subject. Existing
 bindings do not require a UserInfo request.
+
+### Named query budgets
+
+Public HTTP and socket named queries use a 30-second statement ceiling on the primary
+and shadow TiDB connections. A smaller existing session or caller budget is preserved.
+Managed prefetch uses its queue's configured deadline, up to 240 seconds.
+
+The API reads existing shared cache entries. New request parameter combinations use
+process-local storage, capped per provider at 128 entries of 64 KiB each for up to
+60 seconds. Only managed prefetch publishes new named-query results to the shared
+tables. Prefetch-only queries still require an existing shared result.
 
 ### Operations access and audit records
 
@@ -161,6 +206,10 @@ bound, escaped parameters with explicit `ESCAPE '!'`; equality comparisons retai
 the original term. Empty terms and existing recommendation keywords retain their
 database-free responses.
 
+### Structured model responses
+
+Playground SQL and Explorer answers use JSON object responses. Prompt releases can omit `stop`. The service ignores legacy stop strings so ordinary text such as issue numbers and language names can be returned intact. Streamed and non-streamed answers are accepted only after normal model completion and strict JSON parsing. Existing query authorization applies before an answer is returned.
+
 ### Query cache rollout
 
 Version 3 query keys include the database endpoint, schema and account, environment,
@@ -190,6 +239,16 @@ service-level audit events with the verified numeric user ID, request ID, target
 action and outcome. Background refresh items retain the same actor/request
 context and a batch ID; partial failures are recorded as failures. Tag audit
 records contain bounded numeric tag IDs, never question text or raw exceptions.
+
+The curator-only Explorer recommendation refresh admits one batch across API replicas
+sharing Redis. An accepted request returns HTTP 200 with its batch ID and
+`started`. Concurrent requests receive 409. For one hour after completion or
+partial failure, retries return the previous batch ID and outcome. Each batch
+selects at most 20 published titles and prepares one at a time. Each attempt
+spends one shared credit, including failed attempts. Interactive SQL jobs are
+scheduled ahead of waiting refresh jobs in both queues. A crashed API process
+stops renewing its reservation, which expires after one hour. An unavailable
+budget prevents new work. Already dispatched work may finish independently.
 
 ### Runtime dependency maintenance
 
@@ -242,6 +301,14 @@ projected to the same public response fields; HTTP responses use `no-store`.
 synthetic data. The real Redis integration test exercises BullMQ script discovery,
 job completion and graceful drain, including the scoped minimatch and UUID updates.
 The repository's production dependency audit runs in the security workflow.
+
+### Concurrent Explorer questions
+
+`EXPLORER_USER_MAX_QUESTIONS_ON_GOING` defaults to 2. New interactive questions reserve a slot before model preparation and release it when the question succeeds, fails or is cancelled. At capacity, the API returns HTTP 429. A value of 0 disables new interactive work for ordinary and trusted users. Previously completed answers remain readable and operator refreshes use their separate batch budget.
+
+For accounts with long question histories, a composite index on `explorer_questions(user_id, status)` lets TiDB locate active rows without scanning completed history.
+
+Unfinished questions from before an upgrade also occupy slots. If a user remains at capacity after a process failure, check the stored job ID and worker state before marking abandoned work cancelled. Roll out the matching API and worker together so their writes respect terminal states.
 
 ### SQL queue worker
 

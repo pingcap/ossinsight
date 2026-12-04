@@ -1,7 +1,8 @@
+import {auditedDocsGet} from '@/lib/route-audit';
 import { buildApiDocLLMText } from '@/lib/api-llm-text';
-import { getApiDoc, getApiDocs } from '@/lib/content';
+import { getApiDoc } from '@/lib/content';
 
-export const revalidate = false;
+export const dynamic = 'force-dynamic';
 
 type RouteProps = {
   params: Promise<{
@@ -9,7 +10,7 @@ type RouteProps = {
   }>;
 };
 
-export async function GET(_request: Request, { params }: RouteProps) {
+export const GET = auditedDocsGet('/llms.mdx/api/[slug]', async (_request: Request, { params }: RouteProps) => {
   const { slug } = await params;
   const page = await getApiDoc(slug);
 
@@ -22,9 +23,4 @@ export async function GET(_request: Request, { params }: RouteProps) {
       'Content-Type': 'text/markdown; charset=utf-8',
     },
   });
-}
-
-export async function generateStaticParams() {
-  const docs = await getApiDocs();
-  return docs.map((doc) => ({ slug: doc.slug }));
-}
+});

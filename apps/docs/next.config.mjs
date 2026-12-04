@@ -13,6 +13,12 @@ const nextConfig = {
   },
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
   outputFileTracingRoot: path.join(__dirname, '../../'),
+  outputFileTracingIncludes: {
+    '/blog/feed.xml': ['./content/blog/**/*.{md,mdx}', './legacy-content/blog-authors.yml'],
+    '/llms-full.txt': ['./legacy-content/docs/api/**/*.{md,mdx}'],
+    '/llms.mdx/api': ['./legacy-content/docs/api/**/*.{md,mdx}'],
+    '/llms.mdx/api/*': ['./legacy-content/docs/api/**/*.{md,mdx}'],
+  },
   transpilePackages: ['@repo/site-shell'],
   async headers() {
     return [{source: '/:path*', headers: [

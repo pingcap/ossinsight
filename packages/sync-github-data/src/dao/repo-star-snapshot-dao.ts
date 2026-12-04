@@ -39,11 +39,11 @@ export class RepoStarSnapshotDao {
     try {
       await this.prisma.$executeRawUnsafe(ddl);
       this.logger.info(`Created table ${REPO_STAR_SNAPSHOTS_TABLE}.`);
-    } catch (err) {
+    } catch {
       throw new Error(
         `Table ${REPO_STAR_SNAPSHOTS_TABLE} does not exist and this account cannot create it. ` +
         `Apply configs/materialized_views/${REPO_STAR_SNAPSHOTS_TABLE}/ddl.sql with an account ` +
-        `holding CREATE, then re-run. Original error: ${(err as Error).message}`,
+        `holding CREATE, then re-run.`,
       );
     }
   }

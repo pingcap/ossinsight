@@ -1,0 +1,37 @@
+name: Widget gateway
+
+on:
+  pull_request:
+    paths:
+      - 'apps/widgets-gateway/**'
+      - 'packages/types/src/github-account-list.ts'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/widget-gateway.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/widgets-gateway/**'
+      - 'packages/types/src/github-account-list.ts'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/widget-gateway.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify standalone account list parser
+        run: cmp packages/types/src/github-account-list.ts apps/widgets-gateway/lib/github-account-list.ts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@10.29.3
+      - run: pnpm install --filter widgets-gateway --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter widgets-gateway check-types
+      - run: pnpm --filter widgets-gateway test

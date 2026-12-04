@@ -1,3 +1,4 @@
+import {checkExplorerQuota} from '@/lib/explorer/request-quota';
 import {withRequestAudit} from '@/lib/server/route-audit';
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateObject, streamObject } from "ai";
@@ -5,7 +6,7 @@ import { z } from "zod";
 
 import { normalizeExplorerChart, inferExplorerFields } from "@/lib/explorer/chart";
 import { explorerChartKinds, type ExplorerAnswer } from "@/lib/explorer/contracts";
-import { buildExplorerPlanningPrompt } from "@/lib/explorer/prompt";
+import { explorerPlanningPrompt } from "@/lib/explorer/prompt";
 import { executeGeneratedExplorerPlan, EXPLORER_RESULT_LIMIT } from "@/lib/explorer/generated-query";
 import { SQLPolicyError } from '@ossinsight/sql-policy';
 
@@ -65,27 +66,8 @@ async function handlePOST(request: Request) {
     });
   }
 
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    request.headers.get("x-real-ip") ??
-    "unknown";
-
-  const { explorerRateLimit } = await import("@/lib/rate-limit");
-  const { success, remaining, reset } = await explorerRateLimit.limit(ip);
-  if (!success) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
-    return Response.json(
-      { error: "Too many requests. Please try again later." },
-      {
-        status: 429,
-        headers: {
-          "Retry-After": String(retryAfterSeconds),
-          "X-RateLimit-Remaining": String(remaining),
-          "Cache-Control": "no-store",
-        },
-      },
-    );
-  }
+  const denied = await checkExplorerQuota(request.headers);
+  if (denied) return denied;
 
   const startedAt = Date.now();
 
@@ -126,7 +108,7 @@ async function generateExplorerPlan(question: string) {
     schemaDescription:
       "A safe readonly SQL plan and chart plan for OSSInsight Data Explorer.",
     schema: planSchema,
-    prompt: buildExplorerPlanningPrompt(question),
+    ...explorerPlanningPrompt(question),
     providerOptions: {
       openai: {
         reasoningEffort: "low",
@@ -199,7 +181,7 @@ function streamExplorerAnswer(question: string, startedAt: number, signal?: Abor
             schemaDescription:
               "A safe readonly SQL plan and chart plan for OSSInsight Data Explorer.",
             schema: planSchema,
-            prompt: buildExplorerPlanningPrompt(question),
+            ...explorerPlanningPrompt(question),
             providerOptions: {
               openai: {
                 reasoningEffort: "low",
