@@ -13,12 +13,16 @@ import {registerOperationalEndpoints} from '../../src/operations';
 
 const secret = 'synthetic-runtime-upgrade-secret-'.repeat(2);
 const origin = 'https://ossinsight.io';
+const fixtureIssuer = 'https://issuer.example.test/';
 const audience = 'https://api.example.test/ossinsight';
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
-async function authenticationApp(key?: string, domain?: string) {
+async function authenticationApp(key: string, mode?: 'hs256' | 'jwks') {
   const app = Fastify();
-  app.decorate('config', {AUTH0_SECRET: key, AUTH0_DOMAIN: domain, AUTH0_AUDIENCE: audience});
+  app.decorate('config', {
+    AUTH0_SIGNING_MODE: mode, AUTH0_SECRET: key, AUTH0_DOMAIN: fixtureIssuer,
+    AUTH0_AUDIENCE: audience, AUTH0_ALLOWED_CLIENT_IDS: ['fixture-app'],
+  });
   await app.register(fp(async () => {}, {name: '@fastify/env'}));
   registerRequestAudit(app);
   await app.register(accountStatusFixture);
@@ -28,8 +32,8 @@ async function authenticationApp(key?: string, domain?: string) {
 }
 
 test('JWT verification rejects unsigned, expired and unsupported critical-header tokens', async () => {
-  const app = await authenticationApp(secret);
-  const claims = {sub: 'github|7', aud: audience, exp: Math.floor(Date.now() / 1000) + 60};
+  const app = await authenticationApp(secret, 'hs256');
+  const claims = {sub: 'github|7', aud: audience, iss: fixtureIssuer, azp: 'fixture-app', exp: Math.floor(Date.now() / 1000) + 60};
   const token = (header: object, payload = claims) => {
     const data = `${encode(header)}.${encode(payload)}`;
     return `${data}.${createHmac('sha256', secret).update(data).digest('base64url')}`;
@@ -51,13 +55,13 @@ test('JWT verification rejects unsigned, expired and unsupported critical-header
 test('a public RSA verification key cannot be reused as an HMAC signing secret', async () => {
   const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
   const pem = publicKey.export({format: 'pem', type: 'spki'}).toString();
-  const issuer = 'https://issuer.example.test/';
+  const issuer = fixtureIssuer;
   const fetchKeys = jest.spyOn(globalThis, 'fetch').mockImplementation(async url => {
     expect(String(url)).toBe(`${issuer}.well-known/jwks.json`);
     return Response.json({keys: [{...publicKey.export({format: 'jwk'}), kid: 'test-key', alg: 'RS256', use: 'sig'}]});
   });
-  const app = await authenticationApp(undefined, issuer);
-  const payload = encode({sub: 'github|7', aud: audience, iss: issuer, exp: Math.floor(Date.now() / 1000) + 60});
+  const app = await authenticationApp(secret);
+  const payload = encode({sub: 'github|7', aud: audience, iss: issuer, azp: 'fixture-app', exp: Math.floor(Date.now() / 1000) + 60});
   const forgedData = `${encode({alg: 'HS256'})}.${payload}`;
   const forged = `${forgedData}.${createHmac('sha256', pem).update(forgedData).digest('base64url')}`;
   const validData = `${encode({alg: 'RS256', kid: 'test-key'})}.${payload}`;
@@ -70,10 +74,16 @@ test('a public RSA verification key cannot be reused as an HMAC signing secret',
   } finally { await app.close(); fetchKeys.mockRestore(); }
 });
 
+test('symmetric Auth0 configuration requires at least 32 bytes', async () => {
+  await expect(authenticationApp('x'.repeat(31), 'hs256')).rejects.toThrow('at least 32 bytes');
+  const app = await authenticationApp('x'.repeat(32), 'hs256');
+  await app.close();
+});
+
 test('a PEM public key cannot be configured as the symmetric Auth0 client secret', async () => {
   const {publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
   const pem = publicKey.export({format: 'pem', type: 'spki'}).toString();
-  await expect(authenticationApp(pem)).rejects.toThrow('AUTH0_SECRET must be a symmetric client secret');
+  await expect(authenticationApp(pem, 'hs256')).rejects.toThrow('AUTH0_SECRET must be a symmetric client secret');
 });
 
 async function socketApp() {

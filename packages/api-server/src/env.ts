@@ -91,6 +91,7 @@ export const APIServerEnvSchema = {
     AUTH0_DOMAIN: {
       type: 'string'
     },
+    AUTH0_SIGNING_MODE: {type: 'string', enum: ['jwks', 'hs256'], default: 'jwks'},
     AUTH0_SECRET: {
       type: 'string'
     },

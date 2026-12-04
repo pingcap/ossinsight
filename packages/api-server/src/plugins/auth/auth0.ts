@@ -45,9 +45,13 @@ export function parseAuth0User(user: Auth0User) {
 
 export default fp(async (app) => {
     const policy = accountSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
-    const secret = app.config.AUTH0_SECRET;
+    const useHmac = app.config.AUTH0_SIGNING_MODE === 'hs256';
+    const secret = useHmac ? app.config.AUTH0_SECRET : undefined;
     if (secret && /-----BEGIN [A-Z ]*(?:KEY|CERTIFICATE)-----/.test(secret)) {
         throw new Error('AUTH0_SECRET must be a symmetric client secret; use AUTH0_DOMAIN for public-key verification.');
+    }
+    if (secret && Buffer.byteLength(secret.trim(), 'utf8') < 32) {
+        throw new Error('AUTH0_SECRET must contain at least 32 bytes for HS256.');
     }
     const audience = app.config.AUTH0_AUDIENCE?.trim();
     const clientIds = new Set((app.config.AUTH0_ALLOWED_CLIENT_IDS || []).map(value => value.trim()).filter(Boolean));
@@ -57,13 +61,16 @@ export default fp(async (app) => {
     if (issuer && (audience === `${issuer}api/v2/` || audience === `${issuer}userinfo`)) {
         throw new Error('AUTH0_AUDIENCE must identify this API, not the Auth0 Management or UserInfo API.');
     }
-    const algorithms = new Set([
-        ...(app.config.AUTH0_DOMAIN ? ['RS256', 'EdDSA'] : []),
-        ...(secret ? ['HS256'] : []),
-    ]);
+    if (!issuer || !audience || clientIds.size === 0 || (useHmac && !secret)) {
+        // Keep public analytics available until the issuer, API and clients are configured.
+        app.decorate('authenticate', async () => {
+            throw new APIError(503, 'Authentication is not configured.');
+        });
+        return;
+    }
+    const algorithms = new Set(useHmac ? ['HS256'] : ['RS256', 'EdDSA']);
     await app.register(FastifyAuth0, {
-        domain: app.config.AUTH0_DOMAIN,
-        secret: app.config.AUTH0_SECRET,
+        ...(useHmac ? {secret} : {domain: issuer}),
         audience,
         issuer,
     });
@@ -82,17 +89,14 @@ export default fp(async (app) => {
         } catch {
             throw new APIError(401, 'Invalid authorization token.');
         }
-        // An omitted audience must never silently enable tenant-wide tokens.
-        // Keep anonymous analytics available while protected routes fail closed.
-        if (!audience) throw new APIError(503, 'Authentication is not configured.');
         await verify(request, reply);
-        const claims = request.user as {sub?: unknown; aud?: unknown; azp?: unknown; exp?: unknown};
+        const claims = request.user as {sub?: unknown; iss?: unknown; aud?: unknown; azp?: unknown; exp?: unknown};
         const audiences = typeof claims?.aud === 'string' ? [claims.aud]
             : Array.isArray(claims?.aud) && claims.aud.every(value => typeof value === 'string') ? claims.aud : [];
         const sub = claims?.sub;
-        if (typeof sub !== 'string' || !sub || sub.length > 256 || !audiences.includes(audience) ||
+        if (typeof sub !== 'string' || !sub || sub.length > 256 || claims.iss !== issuer || !audiences.includes(audience) ||
             typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) ||
-            (clientIds.size > 0 && (typeof claims.azp !== 'string' || !clientIds.has(claims.azp)))) {
+            (typeof claims.azp !== 'string' || !clientIds.has(claims.azp))) {
             throw new APIError(401, 'Invalid authenticated identity.');
         }
         // Only assign an audit actor after signature verification succeeds.

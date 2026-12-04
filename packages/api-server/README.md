@@ -259,20 +259,22 @@ share the same ioredis 5 client. Keep the queue names and existing credentials w
 rolling out dependency updates, and verify both authenticated metrics and the
 worker drain procedure below.
 
-`AUTH0_SECRET` accepts a symmetric client secret. Public-key JWT verification uses
-`AUTH0_DOMAIN`; PEM keys and certificates cannot be configured as HMAC secrets.
-Unsupported signing algorithms and critical JWT header extensions are rejected
-before key lookup, and the signature must still verify before an actor is assigned.
+`AUTH0_SIGNING_MODE` selects one key source for access tokens. Its default,
+`jwks`, uses the issuer's public keys for RS256 and EdDSA. A deployment whose
+issuer uses HS256 must explicitly select `hs256` and supply an independently
+generated symmetric `AUTH0_SECRET` of at least 32 bytes. Configure the secret
+only for that mode. PEM keys and certificates are invalid symmetric secrets.
 
-Protected user routes also require `AUTH0_AUDIENCE`, the Identifier of the
-OSSInsight API registered in Auth0. The configured issuer and exact audience are
-verified, tokens must expire, and `AUTH0_ALLOWED_CLIENT_IDS` can restrict `azp` to
-a comma-separated list of approved clients. Do not use the Auth0 Management API
-or `/userinfo` audience for OSSInsight. The historical website requested a
-Management API audience; a client migrating from that website must request the
-dedicated OSSInsight audience instead. With no audience configured, protected
-routes reject tokens; anonymous analytics and operator authentication continue to
-work. Configure and test the client and API audience before enabling user login.
+Set `AUTH0_DOMAIN` to the HTTPS tenant issuer, `AUTH0_AUDIENCE` to the
+registered OSSInsight API identifier, and `AUTH0_ALLOWED_CLIENT_IDS` to the
+comma-separated client IDs approved for this API. A verified token must match
+the issuer and audience, have an expiry and identify an approved client in
+`azp`. Missing issuer, audience, client IDs or a required signing key makes
+protected user routes return 503. Public analytics and operator authentication
+remain available. Before rolling out, check the issuer's signing mode and
+confirm the audience and client IDs for each supported application. Clients
+must request the dedicated API audience rather than the Management or UserInfo
+audience.
 
 Explorer questions are private to their creator unless a trusted curator
 explicitly recommends them. Public reads of recommended questions use a limited
