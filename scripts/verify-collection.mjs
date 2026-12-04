@@ -20,7 +20,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { isRepositoryName, parseCollectionYaml } from './lib/collection-store.mjs';
+import { parseCollectionYaml } from './lib/collection-store.mjs';
 import { createRepositoryChecker } from './lib/collection-verifier.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -39,7 +39,7 @@ const checkRepo = createRepositoryChecker(tokens);
 const files = readdirSync(collectionsDir).filter(f => f.endsWith('.yml'));
 const configs = files.map(f => {
   const text = readFileSync(join(collectionsDir, f), 'utf-8');
-  return { file: f, ...parseCollectionYaml(text) };
+  return { ...parseCollectionYaml(text, f.split('.')[0]), file: f };
 });
 
 console.log(`Loaded ${configs.length} collection configs.\n`);
@@ -57,12 +57,9 @@ for (const config of configs) {
     idsSeen.set(config.id, config.file);
   }
 
-  // Check repo name format
+  // Check for duplicate memberships
   const dupes = new Set();
   for (const repo of config.items) {
-    if (!isRepositoryName(repo)) {
-      errors.push(`${config.file}: invalid repo name format "${repo}"`);
-    }
     if (dupes.has(repo)) {
       errors.push(`${config.file}: duplicate repo "${repo}"`);
     }

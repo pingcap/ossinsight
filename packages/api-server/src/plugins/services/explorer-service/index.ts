@@ -479,6 +479,11 @@ export class ExplorerService {
 
     async getSQLExecutionPlan(sql: string) {
         const [rows] = await this.playgroundQueryExecutor.execute<any[]>('explain:explorer', sql);
+        if (this.playgroundQueryExecutor.accountPolicyVersion) {
+            // Operator info can contain bound account identifiers. Only physical task classes are public.
+            return rows.filter(row => /^(root|(?:cop|batchCop|mpp)\[(?:tikv|tiflash)\])$/.test(row.task))
+                .map(row => ({task: row.task}));
+        }
         return rows;
     }
 
@@ -503,7 +508,10 @@ export class ExplorerService {
     }
 
     private getQueryHash(sql: string): string {
-        return crypto.createHash('sha256').update('explorer:sql:v2\0').update(sql, 'utf8').digest('hex');
+        const hash = crypto.createHash('sha256').update('explorer:sql:v2\0');
+        const version = this.playgroundQueryExecutor.accountPolicyVersion;
+        if (version) hash.update('account-visibility\0').update(version).update('\0');
+        return hash.update(sql, 'utf8').digest('hex');
     }
 
     private getQuestionHash(title: string): string {
@@ -556,6 +564,9 @@ export class ExplorerService {
             queueName = null, queueJobId = null, requestedAt, executedAt, finishedAt, spent, errorType = null, error = null
         } = question;
 
+        // A worker stamps the result only after filtered execution. Old workers finishing a queued
+        // job during a rolling deployment must not inherit evidence from preparation.
+        const persistedQueryHash = this.playgroundQueryExecutor.accountPolicyVersion && !result ? null : queryHash;
         const answerValue = answer !== undefined ? JSON.stringify(answer) : null;
         const planValue = result !== undefined ? JSON.stringify(plan) : null;
         const enginesValue = JSON.stringify(engines);
@@ -576,7 +587,7 @@ export class ExplorerService {
                 WHERE id = UUID_TO_BIN(?) AND status = ?
             `, [
                 answerValue, revisedTitle, notClear, assumption, combinedTitle, status, recommended, sqlCanAnswer,
-                querySQL, queryHash, enginesValue, planValue, resultValue, chartValue, recommendedQuestionsValue,
+                querySQL, persistedQueryHash, enginesValue, planValue, resultValue, chartValue, recommendedQuestionsValue,
                 queueName, queueJobId, requestedAtValue, executedAtValue, finishedAtValue, spent, errorType, error, question.hitCache, id, expected
             ]);
 
@@ -586,15 +597,16 @@ export class ExplorerService {
         });
     }
 
-    private async saveQuestionResult(questionId: string, questionResult: QuestionQueryResult) {
+    private async saveQuestionResult(questionId: string, sql: string, questionResult: QuestionQueryResult) {
         const { result, executedAt, finishedAt, spent } = questionResult;
         const [rs] = await this.tidb.query<ResultSetHeader>(`
             UPDATE explorer_questions
-            SET status = ?, result = ?, executed_at = ?, finished_at = ?, spent = ?, hit_cache = ?
+            SET status = ?, result = ?, query_hash = ?, executed_at = ?, finished_at = ?, spent = ?, hit_cache = ?
             WHERE id = UUID_TO_BIN(?) AND status = ?
         `, [
             QuestionStatus.Success,
             JSON.stringify(result),
+            this.getQueryHash(sql),
             executedAt.toSQL(),
             finishedAt.toSQL(),
             spent,
@@ -617,6 +629,12 @@ export class ExplorerService {
         }
     }
 
+    private hasCurrentResultPolicy(row: {result?: unknown; answerSummary?: unknown; status?: string; queryHash?: string; querySQL?: string}): boolean {
+        if (!this.playgroundQueryExecutor.accountPolicyVersion) return true;
+        if (row.status !== QuestionStatus.Success && !row.result && !row.answerSummary) return true;
+        return typeof row.querySQL === 'string' && row.queryHash === this.getQueryHash(row.querySQL);
+    }
+
     async getQuestionById(questionId: string): Promise<Question | null> {
         const [rows] = await this.tidb.query<any[]>(`
             SELECT
@@ -630,7 +648,7 @@ export class ExplorerService {
             FROM explorer_questions
             WHERE id = UUID_TO_BIN(?)
         `, [questionId]);
-        if (rows.length !== 1) {
+        if (rows.length !== 1 || !this.hasCurrentResultPolicy(rows[0])) {
             return null;
         }
         return this.mapRecordToQuestion(rows[0]);
@@ -662,7 +680,7 @@ export class ExplorerService {
             ORDER BY created_at DESC
             LIMIT 1
         `, [questionHash, userId, QuestionStatus.Success, ttl]);
-        if (rows.length !== 1) {
+        if (rows.length !== 1 || !this.hasCurrentResultPolicy(rows[0])) {
             return null;
         }
         return this.mapRecordToQuestion(rows[0]);
@@ -679,7 +697,7 @@ export class ExplorerService {
     }
 
     async getCachedSQLResult(queryHash: string, sql: string, userId: number, ttl: number): Promise<QuestionQueryResultWithChart | null> {
-        if (!queryHash) return null;
+        if (!queryHash || (this.playgroundQueryExecutor.accountPolicyVersion && queryHash !== this.getQueryHash(sql))) return null;
         const [rows] = await this.tidb.query<any[]>(`
             SELECT result, chart, spent, executed_at AS executedAt, finished_at AS finishedAt
             FROM explorer_questions
@@ -748,7 +766,7 @@ export class ExplorerService {
         try {
             const questionResult = await this.executeQuery(questionId, querySQL!);
 
-            await this.saveQuestionResult(questionId, questionResult);
+            await this.saveQuestionResult(questionId, querySQL!, questionResult);
 
             // Check chart if match the result.
             if (!this.checkChart(question.chart, questionResult.result)) {

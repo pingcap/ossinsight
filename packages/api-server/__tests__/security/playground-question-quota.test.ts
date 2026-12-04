@@ -7,6 +7,12 @@ import botQuota from '../../src/routes/bot/questionToSQL/quota';
 import playground from '../../src/routes/playground/sql/generate';
 import playgroundQuota from '../../src/routes/playground/sql/generate/quota';
 
+test('unexpected database failures still reach the model quota caller', async () => {
+  const error = Object.assign(new Error('connection lost'), {code: 'PROTOCOL_CONNECTION_LOST'});
+  const service = new PlaygroundService({query: jest.fn().mockRejectedValue(error), getConnection: jest.fn()});
+  await expect(service.dailyQuestionLimit(71004, 30)).rejects.toBe(error);
+});
+
 function loadConfig(app: FastifyInstance, limit?: string) {
   return app.register(fastifyEnv, {
     schema: APIServerEnvSchema,

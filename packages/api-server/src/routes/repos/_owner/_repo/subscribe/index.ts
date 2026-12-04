@@ -1,3 +1,4 @@
+import { githubOwnerSchema, githubRepositorySchema } from '@ossinsight/types';
 import {FastifyPluginAsyncJsonSchemaToTs} from "@fastify/type-provider-json-schema-to-ts";
 
 export interface IParams {
@@ -10,11 +11,11 @@ export const params = {
     required: ['owner', 'repo'],
     properties: {
         owner: {
-            type: 'string',
+            ...githubOwnerSchema,
             description: 'The login of the repository\'s owner, for example, `pingcap` is the `owner` part of `pingcap/tidb` repository.'
         },
         repo: {
-            type: 'string',
+            ...githubRepositorySchema,
             description: 'The repo name of the repository, for example, `tidb` is the `repo` part of `pingcap/tidb` repository.'
         },
     }

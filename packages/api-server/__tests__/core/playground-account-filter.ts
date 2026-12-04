@@ -6,6 +6,7 @@ import {registerRequestAudit} from '../../src/utils/http/request-audit';
 import {createConnection, createPool} from 'mysql2/promise';
 import {TiDBPlaygroundQueryExecutor} from '../../src/core/executor/query-executor/TiDBPlaygroundQueryExecutor';
 import {SqlParser} from '../../src/core/playground/playground';
+import {ExplorerService} from '../../src/plugins/services/explorer-service';
 import {SQLRunner} from '../../src/core/runner/sql/SQLRunner';
 import {bootstrapTestDatabase, getTestDatabase, releaseTestDatabase} from '../helpers/db';
 import {testLogger} from '../helpers/log';
@@ -38,7 +39,15 @@ test('custom projections, joins and aggregates use visible rows in the selected 
   const original = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
   try {
     process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'withdrawn:42';
-    const runner = new SQLRunner(new TiDBPlaygroundQueryExecutor(pool, null, testLogger));
+    const executor = new TiDBPlaygroundQueryExecutor(pool, null, testLogger);
+    const runner = new SQLRunner(executor);
+    const [totals] = await executor.execute<any[]>('explorer-sql', 'SELECT COUNT(*) AS total FROM github_events');
+    expect(Number(totals[0].total)).toBe(1);
+    const explorer = new ExplorerService(testLogger, pool, {} as any, executor, {} as any, {} as any);
+    const plan = await explorer.getSQLExecutionPlan('SELECT login FROM github_users');
+    expect(plan.length).toBeGreaterThan(0);
+    for (const step of plan) expect(Object.keys(step)).toEqual(['task']);
+    expect(JSON.stringify(plan)).not.toContain('withdrawn');
     const run = async (input: string, id = '42') => {
       const sql = new SqlParser('repo', id, input).sqlify();
       const result = await runner.run(sql);

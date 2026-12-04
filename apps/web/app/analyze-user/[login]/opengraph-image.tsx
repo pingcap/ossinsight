@@ -1,4 +1,4 @@
-import { OG_IMAGE_HEADERS } from '@/lib/og-image';
+import {noStoreHeaders} from '@/lib/data-cache';
 import { getUserByLogin } from '@/lib/server/internal-api';
 import { notFound } from 'next/navigation';
 import { OG_IMAGE_SIZE, OG_GRADIENT_STYLE } from '@/lib/og-image';
@@ -45,7 +45,7 @@ export default async function Image({ params }: { params: Promise<{ login: strin
     ),
     {
       ...size,
-      headers: OG_IMAGE_HEADERS,
+      headers: noStoreHeaders,
       fonts: [
         { name: 'Poppins', data: await poppinsMedium, style: 'normal' as const, weight: 500 as const },
         { name: 'Poppins', data: await poppinsSemiBold, style: 'normal' as const, weight: 600 as const },

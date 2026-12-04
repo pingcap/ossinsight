@@ -38,7 +38,7 @@ export default function CodeSection () {
 }
 
 function CodeSubmitHistory ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-pushes-and-commits', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-pushes-and-commits', userId);
   const option = useMemo(() => createTimeSeriesOption([
     { type: 'bar' as const, data: (data ?? []).map(r => [r.event_month, r.pushes]), name: 'push', color: green, barMaxWidth: 10 },
     { type: 'bar' as const, data: (data ?? []).map(r => [r.event_month, r.commits]), name: 'commit', color: lightGreen, barMaxWidth: 10 },
@@ -46,11 +46,11 @@ function CodeSubmitHistory ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Code Submit History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Code Submit History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }
 
 function PullRequestHistory ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-pull-request-action-history', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-pull-request-action-history', userId);
   const sorted = useMemo(() => [...(data ?? [])].sort((a, b) => String(a.event_month).localeCompare(String(b.event_month))), [data]);
   const option = useMemo(() => createTimeSeriesOption([
     { type: 'line' as const, data: sorted.map(r => [r.event_month, r.opened_prs]), name: 'Opened PRs', color: green, areaStyle: { opacity: 0.15 }, symbolSize: 0, lineStyle: { width: 1 } },
@@ -59,11 +59,11 @@ function PullRequestHistory ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Pull Request History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Pull Request History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }
 
 function PullRequestSize ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-pull-request-size-history', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-pull-request-size-history', userId);
   const option = useMemo(() => createTimeSeriesOption(sizes.map((size, i) => ({
     type: 'bar' as const,
     data: (data ?? []).map(r => [r.event_month, (r as any)[size.name]]),
@@ -74,11 +74,11 @@ function PullRequestSize ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Pull Request Size" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Pull Request Size" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }
 
 function LineOfCodes ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-pull-request-code-changes-history', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-pull-request-code-changes-history', userId);
   const option = useMemo(() => createTimeSeriesOption([
     { type: 'line' as const, data: (data ?? []).map(r => [r.event_month, r.additions]), name: 'Additions', color: '#57ab5a', areaStyle: {}, symbolSize: 0, lineStyle: { width: 0 } },
     { type: 'line' as const, data: (data ?? []).map(r => [r.event_month, -r.deletions]), name: 'Deletions', color: '#e5534b', areaStyle: {}, symbolSize: 0, lineStyle: { width: 0 } },
@@ -86,5 +86,5 @@ function LineOfCodes ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Lines of changes in PRs" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Lines of changes in PRs" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }

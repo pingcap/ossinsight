@@ -1,15 +1,16 @@
-// Simple YAML parser for our collection format
-export function parseCollectionYaml(text) {
-  const lines = text.split('\n');
-  const result = { items: [] };
-  let inItems = false;
-  for (const line of lines) {
-    if (line.startsWith('id:')) result.id = Number(line.slice(3).trim());
-    else if (line.startsWith('name:')) result.name = line.slice(5).trim();
-    else if (line.trim() === 'items:') inItems = true;
-    else if (inItems && line.trim().startsWith('- ')) result.items.push(line.trim().slice(2).split(/\s+#/, 1)[0].trim());
+import { createRequire } from 'node:module';
+
+const requireRuntime = createRequire(new URL('../../ops/collection-sync/package.json', import.meta.url));
+const { parseDocument } = requireRuntime('yaml');
+
+export function parseCollectionYaml(source, expectedId) {
+  const document = parseDocument(source, { prettyErrors: false });
+  if (document.errors.length || document.warnings.length) {
+    throw new Error('Invalid collection YAML for collection ' + expectedId);
   }
-  return result;
+  const collection = document.toJS();
+  validateCollection(collection, expectedId);
+  return collection;
 }
 
 function id(value) {
@@ -36,12 +37,13 @@ export function isRepositoryName(name) {
 }
 
 export function validateCollection(collection, expectedId) {
+  if (!collection || typeof collection !== 'object' || Array.isArray(collection)) throw new Error('Expected a collection mapping');
   if (id(collection.id) !== id(expectedId)) throw new Error('Collection ID does not match its filename');
   if (typeof collection.name !== 'string' || !collection.name.length || collection.name.length > 200 || /[\x00-\x1f\x7f]/.test(collection.name)) {
     throw new Error('Invalid collection name');
   }
-  if (!Array.isArray(collection.items) || collection.items.length > 10000 || !collection.items.every(isRepositoryName)) {
-    throw new Error('Invalid repository list');
+  if (!Array.isArray(collection.items) || collection.items.length === 0 || collection.items.length > 10000 || !collection.items.every(isRepositoryName)) {
+    throw new Error('Invalid repository list for collection ' + expectedId);
   }
 }
 

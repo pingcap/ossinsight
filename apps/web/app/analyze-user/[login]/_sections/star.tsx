@@ -23,7 +23,7 @@ export default function StarSection () {
 }
 
 function StarChart ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-star-history', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-star-history', userId);
 
   const chartData = useMemo(() => {
     const map = new Map<string, number>();
@@ -39,5 +39,5 @@ function StarChart ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Star History" option={option} loading={loading} noData={!loading && chartData.length === 0} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Star History" option={option} loading={loading} noData={!loading && chartData.length === 0} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }

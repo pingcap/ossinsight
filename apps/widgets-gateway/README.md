@@ -13,6 +13,8 @@ Set with the `WIDGET_MODE` environment variable.
 | `notice` (default) | Until the shutdown | The live image from the widget service with a notice bar underneath. If the widget service fails, the last available snapshot is used. |
 | `retired` | From the shutdown | The stored snapshot with a "shut down" bar underneath. Addresses without a snapshot get the bar on its own. The widget service is no longer contacted. |
 
+Images requested by account ID or owner ID use `Cache-Control: no-store` so each request checks the current account-removal policy. After retirement, an unavailable account image returns the same notice as a missing snapshot. Routing middleware serves the unavailable response before the CDN cache, and the image handler also checks before contacting the snapshot store or renderer. If the standalone notice artwork or wording changes, run `npx tsx scripts/render-retired-notice.ts` in this directory to regenerate both color schemes.
+
 Every other path is passed to the widget service by the rewrites in `vercel.json`.
 
 The gateway supplies the same browser security headers on rewrites, images,
@@ -50,12 +52,14 @@ Use an absolute inventory path when running outside the gateway package. Existin
 | `WIDGET_ORIGIN` | Address of the widget service. Defaults to its Vercel project address. |
 | `BLOB_READ_WRITE_TOKEN` | Write credential for the operator refresh command. Existing gateways can still derive their public read URL from an attached store token. |
 | `SNAPSHOT_BASE_URL` | Set the public Blob base URL on the gateway so it can read existing snapshots without a write credential. |
-| `SUPPRESSED_GITHUB_ACCOUNTS` | Optional. `login:id,login:id` pairs for accounts whose owners asked to be removed. Their widgets and pages return 404. Deploy the same list to the web app, API server and gateway. Reload those deployments after changing the list and invalidate any previously cached public pages or images. Keep the list out of the repository. |
+| `SUPPRESSED_GITHUB_ACCOUNTS` | Optional. `login:id,login:id` pairs for accounts whose owners asked to be removed. Their pages are withheld. Thumbnails use the unavailable response for the current operating mode. Deploy the same list to the web app, API server and gateway. Reload those deployments after changing the list and invalidate any previously cached public pages or images. Keep the list out of the repository. Unset or empty selects an empty list. Each configured entry must contain a login and a positive safe integer. An invalid entry stops initialization and reports only its position. |
 
 ## Shutdown day
 
 1. Finish the inventory refresh, set `WIDGET_MODE=retired` and redeploy.
-2. Replace the last two rewrites in `vercel.json` with a redirect to the announcement, because the widget service will be gone.
+2. Check that a widget image shows its snapshot with the "shut down" bar and that a widget page such as `/widgets/official/analyze-repo-stars-history?repo_id=41986369` redirects to the announcement.
+
+In retired mode the middleware serves only widget images and `robots.txt`; every other address, which used to be passed through to the widget service, gets a temporary redirect to the shutdown announcement. Roll back by setting `WIDGET_MODE=notice` and redeploying while the widget service is still up.
 
 ## Deployment
 
@@ -64,6 +68,8 @@ The Vercel project `ossinsight-widgets-gateway` is not connected to this reposit
 ```sh
 vercel deploy --prod
 ```
+
+The standalone deployment includes the shared account list parser. When changing it, copy `packages/types/src/github-account-list.ts` to `apps/widgets-gateway/lib/github-account-list.ts`. CI checks that their contents match.
 
 ## Development
 

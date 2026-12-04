@@ -5,7 +5,7 @@ import { SectionHeading } from '@/components/ui/SectionHeading';
 import { AnalyzeOwnerContext } from '@/components/Context/Analyze/AnalyzeOwner';
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import PersonalChart from '../_charts/ChartWrapper';
+import PersonalChart, { IncompleteEventLabel } from '../_charts/ChartWrapper';
 import TimeDistribution from '../_charts/TimeDistribution';
 import { chartColors } from '../_charts/colors';
 import { usePersonalData } from '../_hooks/usePersonal';
@@ -33,7 +33,7 @@ export default function BehaviourSection () {
 }
 
 function AllContributions ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-contributions-for-repos', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-contributions-for-repos', userId);
 
   const { repos, seriesList } = useMemo(() => {
     if (!data || data.length === 0) return { repos: [], seriesList: [] };
@@ -82,7 +82,7 @@ function AllContributions ({ userId }: { userId: number }) {
     series: seriesList,
   };
 
-  return <PersonalChart title="Type of total contributions" option={option} loading={loading} noData={repos.length === 0} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Type of total contributions" option={option} loading={loading} noData={repos.length === 0} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }
 
 function ContributionTime ({ userId }: { userId: number }) {
@@ -94,7 +94,7 @@ function ContributionTime ({ userId }: { userId: number }) {
     setZone(Math.round(-new Date().getTimezoneOffset() / 60));
   }, []);
 
-  const { data } = usePersonalData('personal-contribution-time-distribution', userId, { period });
+  const { data, incompleteEvents } = usePersonalData('personal-contribution-time-distribution', userId, { period });
   const filteredData = useMemo(() => (data ?? []).filter(item => item.type === type), [data, type]);
   const title = `Contribution time distribution for ${type} (${formatZone(zone)})`;
 
@@ -106,6 +106,7 @@ function ContributionTime ({ userId }: { userId: number }) {
         <Select label="Contribution Type" value={type} onChange={setType} options={eventTypes.map(e => ({ value: e, label: toCamel(e) }))} />
         <Select label="Time Zone" value={String(zone)} onChange={v => setZone(Number(v))} options={timezones.map(z => ({ value: String(z), label: formatZone(z) }))} />
       </div>
+      {incompleteEvents && <IncompleteEventLabel />}
       <div className="w-fit">
         <TimeDistribution size={18} gap={4} offset={zone} data={filteredData} title={title} />
       </div>

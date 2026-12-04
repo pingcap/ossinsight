@@ -21,7 +21,12 @@ import Redis from 'ioredis';
 import {DateTime} from 'luxon';
 import CacheBuilder from '../../src/core/cache/CacheBuilder';
 import NormalTableCacheProvider from '../../src/core/cache/provider/NormalTableCacheProvider';
-import {GithubService, UserType} from '../../src/plugins/services/github-service';
+import {GithubService, RECOMMEND_REPO_LIST_1_KEYWORD, UserType} from '../../src/plugins/services/github-service';
+import {RepoService} from '../../src/plugins/services/repo-service';
+import {proxyGet} from '../../src/utils/endpoint';
+import {APIError} from '../../src/utils/error';
+import {errorHandler} from '../../src/utils/http/error-handler';
+import rateLimit from '../../src/plugins/rate-limit';
 import {consumeGithubSearchQuota} from '../../src/utils/public-quota';
 
 let pool: Pool;
@@ -34,9 +39,9 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
   const redis = new Redis({host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix});
   const executor = {graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()}))};
   const makeService = () => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
-    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3));
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis, pool);
   const first = makeService(), second = makeService();
-  const sharedKey = prefix + ':gh:public:v2:gh:search_repos:existing';
+  const sharedKey = prefix + ':gh:public:v2:gh:search_repos:with-owner:existing';
   const sharedWrite = jest.spyOn(NormalTableCacheProvider.prototype, 'set');
   try {
     await pool.query('INSERT INTO cache(cache_key,cache_value,expires) VALUES(?,?,300)', [
@@ -60,6 +65,138 @@ test('GitHub search shares a miss budget across API replicas and leaves shared c
   } finally {
     sharedWrite.mockRestore();
     await redis.quit();
+  }
+});
+
+test('API replicas share short-lived entity misses and one upstream allowance with search', async () => {
+  const prefix = randomUUID();
+  const settings = {host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: prefix};
+  const firstRedis = new Redis(settings), secondRedis = new Redis(settings);
+  const executor = {
+    request: jest.fn(async () => ({data: {id: 2, login: 'member'}, finishedAt: DateTime.now()})),
+    graphql: jest.fn(async () => ({data: [], finishedAt: DateTime.now()})),
+  };
+  const make = (redis: Redis) => new GithubService(log, executor as any, new CacheBuilder(log, true, pool, undefined, prefix),
+    resolve(__dirname, '../../../../configs'), identity => consumeGithubSearchQuota(redis, identity, 2, 3), redis, pool);
+  const first = make(firstRedis), second = make(secondRedis);
+  try {
+    executor.request.mockRejectedValueOnce(new APIError(404, 'GitHub resource not found.'));
+    await expect(first.getRepoByName('Example', 'missing', '192.0.2.1')).rejects.toMatchObject({statusCode: 404});
+    await expect(second.getRepoByName('example', 'Missing', '192.0.2.2')).rejects.toMatchObject({statusCode: 404});
+    const keys = await firstRedis.keys(prefix + '*:github-missing:*');
+    expect(keys).toHaveLength(1);
+    const key = keys[0].slice(prefix.length);
+    const ttl = await secondRedis.ttl(key);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(60);
+    expect(await secondRedis.get(key)).toBe('1');
+    expect(executor.request).toHaveBeenCalledTimes(1);
+    await second.searchUsers('member', UserType.USER, '192.0.2.2');
+    await first.getUserByID(2, '192.0.2.1');
+    await first.getUserByID(2, '192.0.2.1');
+    await expect(second.getOrganizationByID(3, '192.0.2.3')).rejects.toMatchObject({statusCode: 429});
+    expect(executor.request).toHaveBeenCalledTimes(2);
+    expect(executor.graphql).toHaveBeenCalledTimes(1);
+    const [rows] = await pool.query('SELECT cache_key FROM cache WHERE cache_key LIKE ?', [prefix + ':%']);
+    expect(rows).toEqual([]);
+  } finally {
+    await Promise.all([firstRedis.quit(), secondRedis.quit()]);
+  }
+});
+
+test('curated repository suggestions resolve current ownership in the database before publication', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'former-login:66001';
+  const config = resolve(__dirname, '../../../../configs');
+  try {
+    const recommendations: {id: number; fullName: string}[] = JSON.parse(await readFile(
+      resolve(config, 'search/recommend/repos/list-1.json'), 'utf8'));
+    const [renamed, transferred, deleted] = recommendations;
+    await pool.query('INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org,is_deleted) VALUES ?', [[
+      [renamed.id, 'renamed/fixture', 66001, 'renamed', 1, 0],
+      [transferred.id, 'visible/new-name', 66002, 'visible', 1, 0],
+      [deleted.id, 'gone/fixture', 66003, 'gone', 0, 1],
+    ]]);
+    const service = new GithubService(log, {} as any, {} as any, config, async () => {}, {} as any, pool);
+    expect((await service.searchRepos(RECOMMEND_REPO_LIST_1_KEYWORD)).data).toEqual([
+      {id: transferred.id, fullName: 'visible/new-name'},
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
+  }
+});
+
+test('a repository transfer is checked before the public Data Service sees the next request', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'former-fixture:91123';
+  const app = Fastify();
+  try {
+    await pool.execute('INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org) VALUES(?,?,?,?,0)',
+      [91121, 'visible/fixture', 91122, 'visible']);
+    const upstream = jest.fn(async () => ({status: 200, headers: {}, data: {data: {rows: [{total: 1}]}}}));
+    app.setErrorHandler(errorHandler);
+    await app.register(mysqlPlugin, {promise: true, uri: getTestDatabase().url(), connectionLimit: 2});
+    app.decorate('repoService', new RepoService(app.mysql));
+    app.decorate('config', {PUBLIC_API_HOURLY_RATE_LIMIT: 10, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 20, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60} as any);
+    app.decorate('redis', {eval: async () => [1, 60000]} as any);
+    app.decorate('tidbDataService', {request: upstream} as any);
+    await app.register(async scope => proxyGet(scope, {}, {}), {prefix: '/v1/repos/:owner/:repo/issue_creators'});
+    expect((await app.inject('/v1/repos/visible/fixture/issue_creators')).statusCode).toBe(200);
+    await pool.execute('UPDATE github_repos SET repo_name=?, owner_id=?, owner_login=? WHERE repo_id=?',
+      ['renamed/fixture', 91123, 'renamed', 91121]);
+    expect((await app.inject('/v1/repos/renamed/fixture/issue_creators')).statusCode).toBe(404);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  } finally {
+    await app.close();
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
+  }
+});
+
+test.each([1, 10])('public Data Service shares its upstream budget after client admission at hourly limit %i', async hourlyLimit => {
+  const connection = {host: process.env.__REDIS_HOST, port: Number(process.env.__REDIS_PORT), keyPrefix: randomUUID()};
+  const firstRedis = new Redis(connection), secondRedis = new Redis(connection);
+  const upstream = jest.fn(async () => ({status: 200, headers: {'X-Ratelimit-Remaining-Minute': '99'}, data: {ok: true}}));
+  const config = {PUBLIC_API_HOURLY_RATE_LIMIT: hourlyLimit, PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE: 2, PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE: 60};
+  async function replica(redis: Redis) {
+    const app = Fastify();
+    app.setErrorHandler(errorHandler);
+    app.decorate<typeof config>('config', config);
+    app.decorate('redis', redis as typeof app.redis);
+    app.decorate('tidbDataService', {request: upstream} as any);
+    await app.register(fp(async () => {}, {name: '@fastify/env'}));
+    await app.register(fp(async () => {}, {name: '@ossinsight/redis'}));
+    await app.register(rateLimit);
+    for (const prefix of ['/v1/repos/:owner/:repo/issue_creators', '/v1/repos/:owner/:repo/pull_request_creators']) {
+      await app.register(async scope => proxyGet(scope, {}, {}), {prefix});
+    }
+    return app;
+  }
+  const first = await replica(firstRedis), second = await replica(secondRedis);
+  const issue = '/v1/repos/example/project/issue_creators', pull = '/v1/repos/example/project/pull_request_creators';
+  try {
+    const admitted = await first.inject({url: issue, remoteAddress: '192.0.2.1'});
+    expect(admitted.statusCode).toBe(200);
+    expect(admitted.headers['x-ratelimit-limit-minute']).toBe('2');
+    expect(admitted.headers['x-ratelimit-remaining-minute']).toBe('1');
+    const sameClient = await second.inject({url: pull, remoteAddress: '192.0.2.1'});
+    expect(sameClient.statusCode).toBe(429);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const last = await Promise.all([
+      first.inject({url: issue, remoteAddress: '192.0.2.2'}),
+      second.inject({url: pull, remoteAddress: '192.0.2.3'}),
+    ]);
+    expect(last.map(response => response.statusCode).sort()).toEqual([200, 429]);
+    for (const response of last) expect(response.headers['x-ratelimit-remaining-minute']).toBe('0');
+    const denied = last.find(response => response.statusCode === 429)!;
+    expect(Number(denied.headers['retry-after'])).toBeGreaterThan(0);
+    expect(Number(denied.headers['retry-after'])).toBeLessThanOrEqual(60);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+    firstRedis.disconnect();
+    secondRedis.disconnect();
   }
 });
 
@@ -181,6 +318,31 @@ test.each(['', 'NO_BACKSLASH_ESCAPES'])('literal LIKE prefixes remain literal un
     const [rows]: any = await connection.execute("SELECT ? LIKE CONCAT(?, '%') ESCAPE '!' AS literal_match, ? LIKE CONCAT(?, '%') ESCAPE '!' AS wildcard_match", ['owner/repo_name!%suffix', pattern, 'owner/repoXname!anything', pattern]);
     expect(rows[0]).toEqual({literal_match: 1, wildcard_match: 0});
   } finally {connection.release();}
+});
+
+
+test('an unprovisioned grants table leaves ordinary model quotas available', async () => {
+  const database = getTestDatabase();
+  const admin = await createConnection(database.rootUrl());
+  const schema = 'quota_rollout_' + randomUUID().replace(/-/g, '');
+  try {
+    await admin.query('CREATE DATABASE ??', [schema]);
+    const unprovisioned = createPool(`${database.rootUrl()}/${schema}`);
+    const unprivileged = createPool(database.analyticsUrl());
+    try {
+      for (const [connection, code] of [
+        [unprovisioned, 'ER_NO_SUCH_TABLE'], [unprivileged, 'ER_TABLEACCESS_DENIED_ERROR'],
+      ] as const) {
+        await expect(connection.query('SELECT 1 FROM explorer_user_permissions')).rejects.toMatchObject({code});
+        const playground = new PlaygroundService(connection);
+        await expect(playground.dailyQuestionLimit(71004, 30)).resolves.toBe(30);
+        await expect(hasExplorerPermission(connection, 71004, 'curate_questions')).resolves.toBe(false);
+      }
+    } finally {
+      await Promise.all([unprovisioned.end(), unprivileged.end()]);
+      await admin.query('DROP DATABASE ??', [schema]);
+    }
+  } finally { await admin.end(); }
 });
 
 

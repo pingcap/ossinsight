@@ -9,23 +9,8 @@
  * variable, a comma-separated list of `login:id` pairs, for example `some-login:12345,other:678`.
  * Both parts are needed because pages address accounts by login and queries address them by id.
  */
-export interface SuppressedAccount {
-  login: string;
-  id: number;
-}
-
-export function parseSuppressedAccounts(value: string | undefined): SuppressedAccount[] {
-  const accounts: SuppressedAccount[] = [];
-  for (const entry of (value ?? '').split(',')) {
-    const [login, id] = entry.trim().split(':');
-    if (!login || !/^[A-Za-z0-9-]+$/.test(login) || !/^[0-9]+$/.test(id ?? '')) {
-      continue;
-    }
-    const value = Number(id);
-    if (Number.isSafeInteger(value) && value > 0) accounts.push({login: login.toLowerCase(), id: value});
-  }
-  return accounts;
-}
+export {parseSuppressedAccounts, type SuppressedAccount} from './github-account-list';
+import type {SuppressedAccount} from './github-account-list';
 
 // These columns denote account identities in the public query catalogs. A
 // repository or collection ID belongs to a different namespace.
@@ -55,6 +40,14 @@ export function accountSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
   /** `owner/name`: true when the owner is a suppressed account. */
   function isSuppressedRepoName(fullName: string | null | undefined): boolean {
     return typeof fullName === 'string' && isSuppressedLogin(fullName.split('/')[0]);
+  }
+
+  function isVisibleRepository(fullName: string, ownerId: number | string | undefined, ownerLogin: string | undefined) {
+    if (!accounts.length) return true;
+    const id = Number(ownerId);
+    return Number.isSafeInteger(id) && id > 0 && typeof ownerLogin === 'string' && ownerLogin.length > 0 &&
+      typeof fullName === 'string' && fullName.includes('/') && !isSuppressedAccountId(id) &&
+      !isSuppressedLogin(ownerLogin) && !isSuppressedRepoName(fullName);
   }
 
   function hasSuppressedParameter(params: Record<string, unknown>, declarations: ReadonlyArray<{name: string; default?: unknown}> = []): boolean {
@@ -114,5 +107,6 @@ export function accountSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
     return visible;
   }
 
-  return {isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows};
+  return {hasSuppressedAccounts: accounts.length > 0, isVisibleRepository,
+    isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows};
 }

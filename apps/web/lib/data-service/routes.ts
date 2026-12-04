@@ -1,5 +1,5 @@
-import {hasSuppressedParameter, isSuppressedLogin, isSuppressedRepoName, visibleRows} from '../suppressed-profiles';
-import { isPublicQuery, validateQueryName, validateCollectionId } from '@ossinsight/types';
+import {hasSuppressedAccounts, isVisibleRepository, hasSuppressedParameter, isSuppressedLogin, isSuppressedRepoName, visibleRows} from '../suppressed-profiles';
+import { queryRepositoriesVisible, type RepositoryOwnerRow, isPublicQuery, validateQueryName, validateCollectionId } from '@ossinsight/types';
 import { DateTime } from 'luxon';
 import { Liquid } from 'liquidjs';
 import loadEndpoint, { hasEndpoint } from '@/lib/data-service/endpoints';
@@ -136,6 +136,19 @@ export async function explainQuery(queryName: string, searchParams: URLSearchPar
 
 async function authorizePublicQuery(config: Parameters<typeof prepareQueryContext>[0], params: Record<string, unknown>, signal?: AbortSignal) {
   if (hasSuppressedParameter(params, config.params)) throw new APIError('Endpoint not found.', 404);
+  if (hasSuppressedAccounts) {
+    const context = prepareQueryContext(config, params);
+    const visible = await queryRepositoriesVisible(context, isVisibleRepository, async (sql, ids) => {
+      try {
+        const {rows} = await executeRows(sql, ids, signal);
+        return rows as RepositoryOwnerRow[];
+      } catch {
+        signal?.throwIfAborted();
+        throw new APIError('Repository visibility unavailable.', 503);
+      }
+    });
+    if (!visible) throw new APIError('Endpoint not found.', 404);
+  }
   const parameter = config.params?.find(param => param.name === 'collectionId');
   if (!parameter) return;
   let id: number;
