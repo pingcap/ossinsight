@@ -125,3 +125,17 @@ export function createAppHeaderConfig(app: SiteApp, env: EnvMap = process.env): 
     ],
   };
 }
+
+/**
+ * Header links after the shutdown (archive mode). Both apps use the same list, so the menu does not
+ * change when a visitor moves between the archive pages and the blog or docs: only pages that still exist.
+ */
+export function createArchiveHeaderItems(app: SiteApp, env: EnvMap = process.env): SiteHeaderConfig['items'] {
+  return [
+    { label: 'Dataset', href: getCrossAppHref(app, 'web', '/data', env), forceReload: app !== 'web' },
+    { label: 'Blog', href: getCrossAppHref(app, 'docs', '/blog', env), forceReload: app !== 'docs' },
+    { label: 'About', href: getCrossAppHref(app, 'docs', '/docs/about', env), forceReload: app !== 'docs' },
+    { label: 'GitHub', href: 'https://github.com/pingcap/ossinsight', newTab: true },
+    'spacer',
+  ];
+}

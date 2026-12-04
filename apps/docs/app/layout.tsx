@@ -36,6 +36,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const nonce = (await headers()).get('x-nonce') ?? undefined;
+  const archived = isPastSunset() || process.env.OSSINSIGHT_SITE_MODE === 'archive';
   return (
     <html
       lang="en"
@@ -56,6 +57,8 @@ export default async function RootLayout({
           <RootProvider
             search={{
               enabled: true,
+              // On ossinsight.io only /docs/* and /blog/* reach this app; /api/* goes to the web app.
+              options: { api: '/docs/search' },
             }}
             theme={{
               nonce,
@@ -66,8 +69,8 @@ export default async function RootLayout({
           >
             {/* Docs pages render per request, so the banner turns to past tense on the sunset day
                 without a redeploy. OSSINSIGHT_SITE_MODE=archive forces it, e.g. on a preview. */}
-            <SunsetBanner app="docs" archived={isPastSunset() || process.env.OSSINSIGHT_SITE_MODE === 'archive'} />
-            <SharedSiteHeader />
+            <SunsetBanner app="docs" archived={archived} />
+            <SharedSiteHeader archived={archived} />
             {children}
           </RootProvider>
         </QueryProvider>
