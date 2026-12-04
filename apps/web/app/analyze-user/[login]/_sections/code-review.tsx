@@ -22,7 +22,7 @@ export default function CodeReviewSection () {
 }
 
 function CodeReviewHistory ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-pull-request-reviews-history', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-pull-request-reviews-history', userId);
   const option = useMemo(() => createTimeSeriesOption([
     { type: 'bar' as const, data: (data ?? []).map(r => [r.event_month, r.reviews]), name: 'review', color: orange, barMaxWidth: 10 },
     { type: 'bar' as const, data: (data ?? []).map(r => [r.event_month, r.review_comments]), name: 'review comments', color: primary, barMaxWidth: 10 },
@@ -30,5 +30,5 @@ function CodeReviewHistory ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Code Review History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Code Review History" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }

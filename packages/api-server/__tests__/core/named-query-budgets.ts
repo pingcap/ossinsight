@@ -1,4 +1,8 @@
 /// <reference lib="dom" />
+import Fastify from 'fastify';
+import queryRoute from '../../src/routes/q';
+import {errorHandler} from '../../src/utils/http/error-handler';
+import {socketServerRoutes} from '../../src/plugins/socket.io';
 import * as webConnection from '../../../../apps/web/lib/data-service/connection';
 import * as webDB from '../../../../apps/web/lib/data-service/query';
 import {readPrefetched, resultKey} from '../../../../apps/web/lib/data-service/executor/result-cache';
@@ -110,5 +114,49 @@ test('the web query and its readback run with the verified 30-second TiDB sessio
     factory.mockRestore();
     await conn.query('SET SESSION max_execution_time = 0');
     conn.release();
+  }
+});
+
+test('named query HTTP and socket requests check current repository ownership before returning cached metrics', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'former-login:92002';
+  const app = Fastify();
+  try {
+    const id = 92001;
+    await pool.execute('INSERT INTO github_repos(repo_id,repo_name,owner_id,owner_login,owner_is_org) VALUES(?,?,?,?,0)',
+      [id, 'fixture/project', 92003, 'fixture']);
+    const config = {public: true, cacheHours: 1, params: [{name: 'repoId', type: 'integer', default: id}]};
+    const runner = new QueryRunner(log, new CacheBuilder(log, true, pool), {load: async () => [config, 'SELECT 12 AS total']} as any,
+      new TiDBQueryExecutor(pool, null, log), pool);
+    app.setErrorHandler(errorHandler);
+    app.decorate('queryRunner', runner);
+    app.decorate('statsService', {addQueryStatsRecord: async () => {}} as any);
+    await app.register(queryRoute, {prefix: '/q'});
+    const url = '/q/fixture-repo-metrics?repoId=' + id;
+    const first = await app.inject(url);
+    expect(first.statusCode).toBe(200);
+    expect(first.json().data).toEqual([{total: 12}]);
+    await pool.execute('UPDATE github_repos SET owner_id = ?, owner_login = ?, repo_name = ? WHERE repo_id = ?',
+      [92002, 'renamed-fixture', 'renamed-fixture/project', id]);
+    expect((await app.inject(url)).statusCode).toBe(404);
+    await expect(runner.explain('fixture-repo-metrics', {})).rejects.toMatchObject({statusCode: 404});
+    const missing = await app.inject('/q/fixture-repo-metrics?repoId=92004');
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toEqual((await app.inject(url)).json());
+    const socket = {on: jest.fn(), emit: jest.fn()};
+    socketServerRoutes(app.log, socket as any, runner, async () => {});
+    const consume = socket.on.mock.calls[0][1];
+    await consume({query: 'fixture-repo-metrics', params: {repoId: id}});
+    expect(socket.emit.mock.calls[0][1]).toMatchObject({error: true, payload: {statusCode: 404}});
+    const failing = jest.spyOn(pool, 'execute').mockRejectedValueOnce(new Error('private database details'));
+    try {
+      const response = await app.inject(url);
+      expect(response.statusCode).toBe(503);
+      expect(response.body).not.toContain('private database details');
+    } finally { failing.mockRestore(); }
+  } finally {
+    await app.close();
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
   }
 });

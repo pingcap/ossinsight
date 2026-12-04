@@ -109,6 +109,18 @@ Export this setting in the process manager environment before starting the API;
 the server options are read before the application loads its `.env` file.
 The production start command passes `--options` to apply this trust policy.
 
+Registered public API routes share a second Redis quota before forwarding a request
+to TiDB Cloud Data Service. All replicas and clients together can forward up to
+1,000 requests per minute. Set `PUBLIC_DATA_SERVICE_REQUESTS_PER_MINUTE` to a lower
+positive limit if needed. Each client network can reserve up to 60 requests per
+minute. Set `PUBLIC_DATA_SERVICE_CLIENT_REQUESTS_PER_MINUTE` to tune this limit.
+A client can use at most half the configured shared allowance, rounded down with
+a minimum of one request. An over-limit client receives HTTP 429 before it
+spends another shared reservation. The proxy returns `X-RateLimit-Limit-Minute` and
+`X-RateLimit-Remaining-Minute`. A full shared quota returns HTTP 429 and
+`Retry-After`. If Redis is unavailable the proxy returns HTTP 503. Locally
+handled data-quality notices do not spend an upstream reservation.
+
 Public GitHub repository, user and organization searches read existing shared
 results and keep new results in the short-lived, bounded request cache. Before a
 cache miss calls GitHub, Redis limits these three routes together to five misses
@@ -117,7 +129,10 @@ per source IP per minute and 20 across the deployment. Set
 to tune those limits. Cache hits and curated suggestions use no upstream search
 budget. A rejected miss returns HTTP 429 with a retry interval. A quota service
 failure returns HTTP 503. Review historical shared cache rows separately under
-the deployment's retention policy.
+the deployment's retention policy. Entity lookups by repository, login or ID share those
+upstream budgets with search. A known missing or private entity gets a generic
+60-second negative cache entry across API instances. Successful cache hits do
+not consume an upstream request.
 
 CORS configuration now lists exact origins. Public consumers receive no credentialed
 access. Localhost is enabled only in development. For a trusted preview, explicitly
@@ -225,7 +240,7 @@ action and outcome. Background refresh items retain the same actor/request
 context and a batch ID; partial failures are recorded as failures. Tag audit
 records contain bounded numeric tag IDs, never question text or raw exceptions.
 
-The trusted Explorer recommendation refresh admits one batch across API replicas
+The curator-only Explorer recommendation refresh admits one batch across API replicas
 sharing Redis. An accepted request returns HTTP 200 with its batch ID and
 `started`. Concurrent requests receive 409. For one hour after completion or
 partial failure, retries return the previous batch ID and outcome. Each batch

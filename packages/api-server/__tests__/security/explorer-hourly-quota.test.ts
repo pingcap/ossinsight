@@ -19,7 +19,7 @@ function fixture(limit: number, rows: {id: string; status: QuestionStatus; retry
   const pool = {getConnection: async () => conn};
   const service = new ExplorerService(app.log, pool as any, {} as any, {} as any, {} as any, {} as any,
     { userMaxQuestionsPerHour: limit, trustedUsersMaxQuestionsPerHour: 200, userMaxQuestionsOnGoing: activeLimit });
-  jest.spyOn(service, 'checkIfTrustedUser').mockResolvedValue(trusted);
+  jest.spyOn(service, 'hasExtendedModelQuota').mockResolvedValue(trusted);
   jest.spyOn(service, 'countPrecedingQuestions').mockResolvedValue(0);
   const create = jest.spyOn(service as any, 'createQuestion').mockResolvedValue(undefined);
   return {service, query, create, conn};

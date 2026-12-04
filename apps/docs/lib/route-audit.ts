@@ -1,7 +1,7 @@
 import {isIP} from 'node:net';
 import {unstable_rethrow} from 'next/navigation';
 
-type DocsRoute = '/api/search' | '/blog/feed.xml' | '/llms-full.txt' | '/llms.mdx/api'
+type DocsRoute = '/api/search' | '/docs/search' | '/blog/feed.xml' | '/llms-full.txt' | '/llms.mdx/api'
   | '/llms.mdx/api/[slug]' | '/llms.mdx/docs/[[...slug]]';
 
 function clientAddress(headers: Headers) {

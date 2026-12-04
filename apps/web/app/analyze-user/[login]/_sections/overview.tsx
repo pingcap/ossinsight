@@ -19,13 +19,15 @@ import MetricTable from '@/components/ui/MetricTable';
 import type { MetricItem } from '@/components/ui/MetricTable';
 import * as React from 'react';
 import { useMemo } from 'react';
-import PersonalChart from '../_charts/ChartWrapper';
+import PersonalChart, { IncompleteEventLabel } from '../_charts/ChartWrapper';
+import { DataQualityNotice } from '@/components/DataQualityNotice';
+import { STAR_DATA_INCIDENT } from '@/lib/data-quality';
 import { chartColors, languageColors } from '../_charts/colors';
 import { contributionTypes, usePersonalData, usePersonalOverview } from '../_hooks/usePersonal';
 
 export default function OverviewSection () {
   const { login, id: userId, bio } = React.useContext(AnalyzeOwnerContext);
-  const { data: overview, loading } = usePersonalOverview(userId);
+  const { data: overview, loading, incompleteEvents } = usePersonalOverview(userId);
 
   return (
     <ScrollspySectionWrapper anchor="overview">
@@ -43,6 +45,8 @@ export default function OverviewSection () {
       </NextLink>
       {bio && <p className="my-4 text-[#8c8c8c]">{bio}</p>}
 
+      {incompleteEvents && <DataQualityNotice variant="inline" className="my-3"
+        message={`GitHub event counts on this dashboard are lower bounds. Since ${STAR_DATA_INCIDENT.payloadTrimmedSince}, missing pull request size and commit count fields can appear as zero.`} />}
       {/* -- status bar -- */}
       <div className="flex gap-6 flex-wrap flex-col md:flex-row md:items-end">
         <LabelItem icon={<StarIcon />} label="Starred repos" count={overview?.star_repos} loading={loading} />
@@ -103,7 +107,7 @@ function OverviewTable ({ overview, loading }: { overview: ReturnType<typeof use
 }
 
 function Languages ({ userId }: { userId: number }) {
-  const { data, loading } = usePersonalData('personal-languages', userId);
+  const { data, loading, incompleteEvents } = usePersonalData('personal-languages', userId);
   if (loading || !data || data.length === 0) return null;
   const top4 = data.slice(0, 4);
   const othersPercent = data.slice(4).reduce((sum, l) => sum + l.percentage, 0);
@@ -111,6 +115,7 @@ function Languages ({ userId }: { userId: number }) {
   return (
     <div className="mt-6">
       <h3 className="text-[18px] font-semibold text-[#e9eaee] mb-2">Most Used Languages</h3>
+      {incompleteEvents && <IncompleteEventLabel />}
       <div className="flex h-1.5 rounded-full overflow-hidden bg-[#3c3c3c]">
         {top4.map((lang, i) => <div key={lang.language} style={{ width: `${lang.percentage * 100}%`, backgroundColor: languageColors[i % languageColors.length] }} />)}
       </div>
@@ -135,7 +140,7 @@ function Languages ({ userId }: { userId: number }) {
 }
 
 function ContributionTrends ({ userId }: { userId: number }) {
-  const { data, sql, queryName, loading } = usePersonalData('personal-contribution-trends', userId);
+  const { data, sql, queryName, loading, incompleteEvents } = usePersonalData('personal-contribution-trends', userId);
 
   const option = useMemo(() => {
     if (!data || data.length === 0) return {};
@@ -163,5 +168,5 @@ function ContributionTrends ({ userId }: { userId: number }) {
 
   const queryParams = useMemo(() => ({ userId }), [userId]);
 
-  return <PersonalChart title="Contribution Trends" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} sql={sql} queryName={queryName} queryParams={queryParams} />;
+  return <PersonalChart title="Contribution Trends" option={option} loading={loading} noData={!loading && (!data || data.length === 0)} incompleteEvents={incompleteEvents} sql={sql} queryName={queryName} queryParams={queryParams} />;
 }

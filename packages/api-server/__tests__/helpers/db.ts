@@ -118,6 +118,8 @@ export class TiDBDatabase {
         .map((filename) => join('__tests__/migrations', filename))
         .map(async (filename) => await fs.readFile(filename, 'utf8'));
 
+    sqls.push(fs.readFile(join(__dirname, '../../../../ops/explorer-security/user-permissions.sql'), 'utf8'));
+
     for await (const sql of sqls) {
       const finalSql = sql.replaceAll('gharchive_dev', this.database)
           .replaceAll('webshelluser', this.analyticsUser);

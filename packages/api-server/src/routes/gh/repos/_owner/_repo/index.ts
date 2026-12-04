@@ -1,3 +1,4 @@
+import { githubOwnerSchema, githubRepositorySchema } from '@ossinsight/types';
 import { FastifyPluginAsync } from 'fastify';
 
 interface IParams {
@@ -11,11 +12,11 @@ export const schema = {
     required: ['owner', 'repo'],
     properties: {
       owner: {
-        type: 'string',
+        ...githubOwnerSchema,
         description: 'The owner of the repo.',
       },
       repo: {
-        type: 'string',
+        ...githubRepositorySchema,
         description: 'The name of the repo.',
       }
     }
@@ -26,7 +27,7 @@ const root: FastifyPluginAsync = async (app, opts): Promise<void> => {
   app.get<{
     Params: IParams;
   }>('/', { schema }, async function (req, reply) {
-    const res = await app.githubService.getRepoByName(req.params.owner, req.params.repo);
+    const res = await app.githubService.getRepoByName(req.params.owner, req.params.repo, req.ip);
     reply.send(res);
   })
 }
