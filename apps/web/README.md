@@ -17,7 +17,7 @@ successes and errors, and the public `/v1` proxy discards upstream session cooki
 
 ## Public request budgets
 
-Production deployments require `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`
+Live production deployments require `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`
 (the service already used for explorer quotas) before rolling out `proxy.ts`.
 The Vercel integration aliases `KV_REST_API_URL` and `KV_REST_API_TOKEN` are also supported.
 Named-query aliases, public APIs and dynamic analytics pages share a 600-request/hour
@@ -55,8 +55,10 @@ request budgets apply independently.
 ## Request auditing and document security
 
 The public web quota and Explorer quota use a trusted client IP. Vercel supplies
-its overwritten forwarding header. Self-hosted production requires the private
-gateway configuration below before enabling traffic. Development Proxy skips Redis.
+its overwritten forwarding header. Before upgrading a live self-hosted deployment,
+configure the private gateway described below. With `OSSINSIGHT_SITE_MODE=archive`,
+the proxy serves the archive notice and retirement responses before reading the
+client address for quotas or contacting Redis. Development Proxy also skips Redis.
 Repository/user image inputs are bounded and must resolve to an existing entity.
 Public repository images have a one-hour CDN cache; collection images remain uncached
 so changing collection visibility takes effect on the next request.
