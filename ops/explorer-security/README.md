@@ -56,8 +56,15 @@ view and remove its direct SELECT grant on `github_users`. Deploy with the new r
 when the view and grants are ready. Existing Explorer SQL can still use
 `github_users` through the policy's mapping to the view. The projection
 preserves the profile fields in the Explorer prompt. Email, address, coordinates
-and future base-table columns stay outside this view. Review cached and published
-historical query results before returning them to users.
+and future base-table columns stay outside this view.
+
+Upgrade every API reader and Explorer worker before resuming traffic. New
+results record the profile projection and account policy used for execution.
+Saved answers from the previous cache format remain readable when their account
+policy matches and their SQL reads only other approved tables. Profile queries
+and answers with unverifiable history must be submitted again. The upgrade
+does not remove stored rows. Previously downloaded or exported results need a
+separate review.
 
 
 The connection sets and reads back a five-second `max_execution_time` and the
