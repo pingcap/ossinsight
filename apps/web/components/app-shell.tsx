@@ -48,6 +48,7 @@ export function AppShell({
         )}
         style={{ backgroundColor: pageBackground }}
         searchSlot={archived ? undefined : <HeaderAnalyzeSelector navigateTo={navigateTo} />}
+        menuAlwaysVisible={archived}
       >
         {archived ? null : <RealtimeSummary />}
       </SiteHeader>

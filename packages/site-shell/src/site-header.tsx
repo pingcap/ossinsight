@@ -88,7 +88,7 @@ function HeaderMenuLink({ item, pathname }: { item: MenuItemConfig; pathname: st
         forceReload={item.forceReload}
         active={active}
         className={clsx(
-          'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-[15px] text-slate-300 transition-colors outline-none',
+          'inline-flex items-center gap-2 rounded-lg px-2 py-2 text-[15px] sm:px-3 text-slate-300 transition-colors outline-none',
           'hover:text-[#ffe895] focus-visible:text-[#ffe895] focus-visible:ring-2 focus-visible:ring-[#ffe895]/20',
           active && 'bg-white/[0.04] text-[#ffe895]',
         )}
@@ -106,7 +106,7 @@ function HeaderMenuParent({ item }: { item: MenuParentItemConfig }) {
       <li>
         <Menubar.Trigger
           className={clsx(
-            'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-[15px] text-slate-300 transition-colors outline-none',
+            'inline-flex items-center gap-2 rounded-lg px-2 py-2 text-[15px] sm:px-3 text-slate-300 transition-colors outline-none',
             'hover:text-[#ffe895] focus-visible:text-[#ffe895] focus-visible:ring-2 focus-visible:ring-[#ffe895]/20',
           )}
         >
@@ -174,9 +174,12 @@ export function SiteHeader({
   className,
   style,
   searchSlot,
+  menuAlwaysVisible = false,
   children,
 }: SiteHeaderConfig & {
   searchSlot?: React.ReactNode;
+  /** Show the menu at every width. The full menu only fits on wide screens; the archive menu fits everywhere. */
+  menuAlwaysVisible?: boolean;
   children?: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -198,8 +201,8 @@ export function SiteHeader({
         {renderIcon(logo, 'h-8 w-auto')}
       </NavLink>
 
-      <nav className="hidden min-w-0 flex-1 xl:block">
-        <ul className="flex min-w-max items-center gap-1">
+      <nav className={clsx('min-w-0 flex-1', !menuAlwaysVisible && 'hidden xl:block')}>
+        <ul className="flex min-w-max items-center sm:gap-1">
           {menuItems.map((item, index) => (
             <HeaderMenuItem key={`${typeof item === 'string' ? item : item.label}-${index}`} item={item} pathname={pathname} />
           ))}
@@ -207,7 +210,7 @@ export function SiteHeader({
       </nav>
 
       {searchSlot && <div className="hidden shrink-0 lg:block">{searchSlot}</div>}
-      <div className="flex-1 xl:hidden" />
+      {!menuAlwaysVisible && <div className="flex-1 xl:hidden" />}
 
       {children}
     </Menubar.Root>
