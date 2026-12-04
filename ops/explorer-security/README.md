@@ -43,15 +43,16 @@ analytics account: recommendation and tag queries use other application tables.
 
 The analytics account must have direct SELECT grants on only the public tables
 it needs from `github_events`, `github_repos`, `explorer_public_github_users`,
-`github_repo_topics`, and `trending_repos`. Broad schema grants, roles, delegation,
-private tables and write privileges are rejected. Each generated plan verifies
+`github_repo_topics`, and `trending_repos`. For profile query plans, grant
+`SHOW VIEW` on `explorer_public_github_users`. Broad schema grants, roles,
+delegation, private tables and write privileges are rejected. Each generated plan verifies
 the actual database and current grants on its own connection before execution.
 Operators provision, store and rotate the analytics credentials.
 
 Before switching the web, API and worker, install [the public profile view](public-user-profiles.sql)
 in each analytics database with a durable view definer that can read the source
-table. Give the dedicated analytics reader SELECT on the view and remove its
-direct SELECT grant on `github_users`. Deploy with the new reader credentials
+table. Grant the dedicated analytics reader `SELECT` and `SHOW VIEW` on this
+view and remove its direct SELECT grant on `github_users`. Deploy with the new reader credentials
 when the view and grants are ready. Existing Explorer SQL can still use
 `github_users` through the policy's mapping to the view. The projection
 preserves the profile fields in the Explorer prompt. Email, address, coordinates

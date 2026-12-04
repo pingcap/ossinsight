@@ -21,7 +21,7 @@ FROM gharchive_dev.github_users;
 CREATE USER IF NOT EXISTS 'webshelluser'@'%' IDENTIFIED BY 'webshellpassword';
 GRANT SELECT ON gharchive_dev.github_events TO 'webshelluser'@'%';
 GRANT SELECT ON gharchive_dev.github_repos TO 'webshelluser'@'%';
-GRANT SELECT ON gharchive_dev.explorer_public_github_users TO 'webshelluser'@'%';
+GRANT SELECT, SHOW VIEW ON gharchive_dev.explorer_public_github_users TO 'webshelluser'@'%';
 GRANT SELECT ON gharchive_dev.github_repo_topics TO 'webshelluser'@'%';
 GRANT SELECT ON gharchive_dev.trending_repos TO 'webshelluser'@'%';
 
