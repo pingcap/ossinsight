@@ -104,7 +104,7 @@ test('quota denials and archive redirects do not claim a page admission', async 
   const log = jest.spyOn(console, 'info').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockLimit.mockResolvedValue({success: false, reset: Date.now() + 1000});
-  const request = new NextRequest('https://web.invalid/analyze/acme/repo');
+  const request = new NextRequest('https://web.invalid/analyze/acme/repo', {headers: {'x-forwarded-for': '192.0.2.5'}});
   expect((await proxy(request)).status).toBe(429);
   process.env.OSSINSIGHT_SITE_MODE = 'archive';
   expect((await proxy(request)).status).toBe(302);
@@ -135,9 +135,27 @@ test.each([
 test('a log sink failure preserves the quota-approved response', async () => {
   jest.spyOn(console, 'info').mockImplementation(() => { throw new Error('unavailable'); });
   const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  expect((await proxy(new NextRequest('https://web.invalid/collections'))).status).toBe(200);
+  const request = new NextRequest('https://web.invalid/collections', {headers: {'x-forwarded-for': '192.0.2.5'}});
+  expect((await proxy(request)).status).toBe(200);
   expect(warning).toHaveBeenCalledWith('Analytics page audit write failed');
 });
+
+test.each(['/analyze/acme/repo', '/analyze/acme/repo/opengraph-image-1k31zp'])(
+  'self-hosted analytics admission uses the trusted gateway for %s', async pathname => {
+    delete process.env.VERCEL;
+    process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER = 'x-origin-client';
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const url = 'https://web.invalid' + pathname;
+    const missing = await proxy(new NextRequest(url));
+    expect(missing.status).toBe(503);
+    expect(missing.headers.get('x-middleware-next')).toBeNull();
+    expect(mockLimit).not.toHaveBeenCalled();
+    const admitted = await proxy(new NextRequest(url, {headers: {'x-origin-client': '192.0.2.7'}}));
+    expect(admitted.headers.get('x-middleware-next')).toBe('1');
+    expect(admitted.headers.get('x-request-id')).toMatch(/^[a-f0-9-]{36}$/);
+    expect(mockLimit).toHaveBeenCalledWith('192.0.2.7');
+  },
+);
 
 test('the self-hosted HTTP server records the final status once for each admitted page', async () => {
   delete process.env.VERCEL;

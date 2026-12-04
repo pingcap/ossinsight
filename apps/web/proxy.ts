@@ -149,7 +149,7 @@ export async function proxy(request: NextRequest) {
   if (development) return admit();
   try {
     const kind = publicBudgetKind(request.nextUrl.pathname);
-    const identity = publicClientIdentity(request.headers, process.env.VERCEL === '1');
+    const identity = publicClientIdentity(request.headers);
     const result = await limiter(kind).limit(quotaAddress(identity));
     const failure = budgetFailure(result);
     if (failure) {
