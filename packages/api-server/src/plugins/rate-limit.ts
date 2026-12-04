@@ -2,8 +2,8 @@ import fp from "fastify-plugin";
 import fastifyRateLimit from '@fastify/rate-limit';
 import {quotaAddress} from '@ossinsight/types';
 import {getRealClientIP} from "../utils/http/forwared";
+import {APIError} from '../utils/error';
 import {consumePublicQuota} from '../utils/public-quota';
-import {createOperatorAuthenticator, operationsCredentials} from '../utils/http/operator-auth';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -13,15 +13,16 @@ declare module 'fastify' {
 
 export default fp(async (app) => {
   app.decorateRequest('publicQuotaAdmitted', false);
-  const authenticate = createOperatorAuthenticator(operationsCredentials(app.config));
   app.addHook('onRequest', async (req, reply) => {
-    if (req.method === 'OPTIONS') return;
     // Default to metering every route, including future routes and 404s. Only
     // authenticated monitoring traffic may avoid the shared public budget.
     if (req.routeOptions.config.operatorOnly === true) {
+      const authenticate = req.routeOptions.config.operatorAuthenticate;
+      if (!authenticate) throw new APIError(503, 'Operator access is not configured.');
       authenticate(req.headers.authorization);
       return;
     }
+    if (req.method === 'OPTIONS') return;
     try {
       const budget = await consumePublicQuota(app.redis, getRealClientIP(req), app.config.PUBLIC_API_HOURLY_RATE_LIMIT);
       req.publicQuotaAdmitted = true;
