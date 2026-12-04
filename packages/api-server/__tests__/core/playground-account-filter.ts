@@ -56,6 +56,13 @@ test('custom projections, joins and aggregates use visible rows in the selected 
       return result.data;
     };
     expect(await run('SELECT github_users.login AS handle FROM github_users')).toEqual([{handle: 'visible'}]);
+    const profileQuery = new SqlParser('repo', '42', 'SELECT github_users.* FROM github_users').sqlify();
+    const profile = await runner.run(profileQuery);
+    expect(profile.fields.map(field => field.name)).toEqual([
+      'id', 'login', 'type', 'name', 'organization', 'country_code', 'followers', 'followings', 'created_at', 'updated_at',
+    ]);
+    expect(profile.data).toEqual([expect.objectContaining({login: 'visible'})]);
+    expect(await run('SELECT login FROM explorer_public_github_users')).toEqual([{login: 'visible'}]);
     expect(await run('WITH activity AS (SELECT actor_id FROM github_events) SELECT COUNT(*) AS activity_count FROM activity'))
       .toEqual([{activity_count: 1}]);
     expect(await run('SELECT COUNT(*) AS activity_count FROM github_events', '77')).toEqual([{activity_count: 0}]);

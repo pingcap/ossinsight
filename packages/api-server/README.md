@@ -320,7 +320,9 @@ and `OPERATIONS_TOKEN` in its private `.env.worker` (separate from the API’s `
 GitHub tokens, Auth0 secrets or Data Service keys, and cannot generate prompts.
 
 Use a metadata account with access to the Explorer records and a separate
-analytics account with direct SELECT grants on approved public tables. The
+analytics account with direct SELECT grants on approved public tables. Profile
+query plans also require SHOW VIEW on the public profile view, as described in
+the [Explorer database setup](../../ops/explorer-security/README.md). The
 worker checks grants and verified TLS before consuming any jobs. `pnpm
 worker:check` validates connectivity, grants and SQL session initialization
 without creating queues, consuming jobs or writing application data.

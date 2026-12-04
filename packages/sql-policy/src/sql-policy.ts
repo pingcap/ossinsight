@@ -1,10 +1,12 @@
-import {AccountRowFilter, FilterAccount} from './account-row-filter';
+import {AccountRowFilter, FilterAccount, PUBLIC_USER_VIEW} from './account-row-filter';
 import { Parser } from 'node-sql-parser/build/mysql';
 export class SQLPolicyError extends Error {}
 
+export {PUBLIC_USER_VIEW};
+
 // Public analytics only. Explorer intentionally supports cross-repository reads.
 export const PUBLIC_ANALYTICS_TABLES = new Set([
-  'github_events', 'github_repos', 'github_users', 'github_repo_topics', 'trending_repos',
+  'github_events', 'github_repos', 'github_users', PUBLIC_USER_VIEW, 'github_repo_topics', 'trending_repos',
 ]);
 const FUNCTIONS = new Set(`ABS AVG CEIL CEILING COALESCE CONCAT CONCAT_WS COUNT
   CURDATE CURRENT_DATE CURRENT_TIMESTAMP DATE DATE_ADD DATE_SUB DATE_FORMAT DATEDIFF
@@ -140,9 +142,11 @@ function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter,
           if (!PUBLIC_ANALYTICS_TABLES.has(name) && !ctes.has(name)) {
             reject('Only public analytics tables are allowed');
           }
-          if (filter && PUBLIC_ANALYTICS_TABLES.has(name)) {
+          if (PUBLIC_ANALYTICS_TABLES.has(name) && (filter || name === 'github_users')) {
+            // Authorize the physical projection before applying row filtering.
+            const source = name === 'github_users' ? PUBLIC_USER_VIEW : name;
             from.as = from.as || from.table;
-            from.table = filter.source(name);
+            from.table = filter ? filter.source(source) : source;
           }
         } else if (!from.expr?.ast) {
           reject('Unsupported SQL data source');

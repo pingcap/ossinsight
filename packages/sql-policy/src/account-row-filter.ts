@@ -1,3 +1,5 @@
+export const PUBLIC_USER_VIEW = 'explorer_public_github_users';
+
 export interface FilterAccount {
   readonly id: number;
   readonly login: string;
@@ -13,7 +15,7 @@ const excludedRepo = (table: string) =>
 // by repository ID and trending ownership by name. Events also carry historical
 // actor, creator, organization and repository names independently of the catalog.
 const predicates: Readonly<Record<string, string>> = {
-  github_users: `NOT (${hasId('src.id')} OR ${hasLogin('src.login')})`,
+  [PUBLIC_USER_VIEW]: `NOT (${hasId('src.id')} OR ${hasLogin('src.login')})`,
   github_repos: `NOT ${excludedRepo('src')}`,
   github_repo_topics: `EXISTS (SELECT 1 FROM github_repos AS repo
     WHERE repo.repo_id = src.repo_id AND NOT ${excludedRepo('repo')})`,
