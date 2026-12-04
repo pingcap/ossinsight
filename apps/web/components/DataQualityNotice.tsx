@@ -7,9 +7,11 @@ import { STAR_DATA_INCIDENT } from '@/lib/data-quality';
  */
 export function DataQualityNotice({
   variant = 'block',
+  message,
   className = '',
 }: {
   variant?: 'block' | 'inline';
+  message?: string;
   className?: string;
 }) {
   if (variant === 'inline') {
@@ -20,9 +22,9 @@ export function DataQualityNotice({
       >
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FFE895]" aria-hidden="true" />
         <p>
-          Growth figures below are derived from GitHub&apos;s public events feed, which has been
-          incomplete since {STAR_DATA_INCIDENT.severelyDegradedSince}. Treat them as lower bounds.
-          Total star counts come directly from GitHub and are accurate.
+          {message ?? <>Event counts below come from GitHub&apos;s public events feed, which has been
+            incomplete since {STAR_DATA_INCIDENT.severelyDegradedSince}. Treat them as lower bounds.
+            Total star counts come directly from GitHub and are accurate.</>}
         </p>
       </div>
     );

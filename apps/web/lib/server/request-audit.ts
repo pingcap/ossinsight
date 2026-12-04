@@ -1,23 +1,14 @@
+import {accountSafeAuditContext} from '../suppressed-profiles';
 import {corsHeaders} from '../cors';
-import {canonicalAuditIP, requestAuditContext} from '@ossinsight/types';
+import {isGitHubDataPath, noStoreHeaders} from '../data-cache';
+import {trustedClientAddress as auditClientAddress} from '../request-policy';
+export {auditClientAddress};
 
-export function auditClientAddress(headers?: Pick<Headers, 'get'>) {
-  if (process.env.VERCEL === '1') {
-    return {sourceIP: canonicalAuditIP(headers?.get('x-forwarded-for')?.split(',')[0].trim()) || 'unavailable', sourceIPSource: 'vercel'};
-  }
-  // Self-hosted origins must be private to a gateway that overwrites this
-  // explicitly configured header. Never fall back to arbitrary forwarded headers.
-  const header = process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER;
-  if (header && /^x-[a-z0-9-]{1,60}$/.test(header)) {
-    return {sourceIP: canonicalAuditIP(headers?.get(header)) || 'unavailable', sourceIPSource: 'trusted-proxy'};
-  }
-  return {sourceIP: 'unavailable', sourceIPSource: 'unconfigured'};
-}
 
 function auditRecord(route: string, request: Request | undefined, requestId: string, started: number, statusCode: number) {
   console.info(JSON.stringify({event: 'web_api_request', requestId, actor: 'public', route,
     method: request?.method || route.split(' ')[0], ...auditClientAddress(request?.headers),
-    ...requestAuditContext(route, request?.url), statusCode, durationMs: Date.now() - started}));
+    ...accountSafeAuditContext(route, request?.url), statusCode, durationMs: Date.now() - started}));
 }
 
 /** Metadata handlers return data, not Response; preserve their result and errors. */
@@ -30,7 +21,7 @@ export async function auditSitemap<T>(route: string, headers: Pick<Headers, 'get
   } catch (error) { statusCode = 500; throw error; }
   finally {
     console.info(JSON.stringify({event: 'web_api_request', requestId, actor: 'public', route, method: 'GET',
-      ...auditClientAddress(headers), ...requestAuditContext(route), statusCode, durationMs: Date.now() - started}));
+      ...auditClientAddress(headers), ...accountSafeAuditContext(route), statusCode, durationMs: Date.now() - started}));
   }
 }
 
@@ -71,9 +62,9 @@ export function withRequestAudit<A extends unknown[]>(route: string, handler: (.
     // default parameters or a projection. Recheck visibility on every request;
     // do not let an HTTP cache bypass the data service's authorization check.
     const pathname = route.split(' ')[1] || route;
-    if (['/llms.txt', '/llms-full.txt', '/api/mcp', '/trending/ai/api'].includes(pathname) ||
+    if (isGitHubDataPath(pathname) || ['/llms.txt', '/llms-full.txt', '/api/mcp', '/trending/ai/api'].includes(pathname) ||
         pathname.includes('/collections') || /^\/(?:api\/)?(?:q|queries)(?:\/|$)/.test(pathname)) {
-      for (const name of ['Cache-Control', 'CDN-Cache-Control', 'Vercel-CDN-Cache-Control']) headers.set(name, 'no-store');
+      for (const [name, value] of Object.entries(noStoreHeaders)) headers.set(name, value);
       headers.delete('Expires');
     }
     auditRecord(route, request, requestId, started, response.status);

@@ -1,5 +1,16 @@
 import {isGitHubOwner, isGitHubLogin, isGitHubRepository, isCollectionSlug} from '@ossinsight/types';
 import {publicClientIdentity, publicBudgetKind, budgetFailure} from '../../../../apps/web/lib/request-policy';
+import {quotaAddress} from '@ossinsight/types';
+
+test('client budgets share an IPv6 prefix and retain distinct IPv4 addresses', () => {
+  expect(quotaAddress('2001:db8::1')).toBe('2001:db8::/64');
+  expect(quotaAddress('2001:0DB8:0000:0000:ffff::25')).toBe('2001:db8::/64');
+  expect(quotaAddress('2001:db8:0:1::1')).toBe('2001:db8:0:1::/64');
+  expect(quotaAddress('::ffff:c000:201')).toBe(quotaAddress('192.0.2.1'));
+  expect(quotaAddress('::ffff:192.0.2.2')).toBe('192.0.2.2');
+  expect(quotaAddress('shared-origin')).toBe('shared-origin');
+  expect(quotaAddress('invalid')).toBe('unknown-client');
+});
 
 test.each(['%', '%2F', '%252F', 'a/b', 'a\\b', 'a\n', 'a'.repeat(200), {}, null])('invalid decoded route input %s never reaches GitHub lookups', value => {
   expect(isGitHubOwner(value)).toBe(false);
@@ -18,11 +29,23 @@ test('valid GitHub names include hidden repositories and app bots', () => {
   expect(isGitHubRepository('a'.repeat(101))).toBe(false);
 });
 
-test('self-hosted clients cannot choose quota identities using forwarding headers', () => {
-  expect(publicClientIdentity(new Headers({'x-forwarded-for': '1.2.3.4'}), false)).toBe('shared-origin');
-  expect(publicClientIdentity(new Headers({'x-forwarded-for': '5.6.7.8'}), false)).toBe('shared-origin');
-  expect(publicClientIdentity(new Headers({'x-forwarded-for': '1.2.3.4'}), true)).toBe('1.2.3.4');
-  expect(publicClientIdentity(new Headers({'x-forwarded-for': 'not-an-ip'}), true)).toBe('unknown-client');
+test('quota identity requires an address supplied by the configured ingress', () => {
+  const old = process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER;
+  try {
+    delete process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER;
+    const forwarded = new Headers({'x-forwarded-for': '192.0.2.7'});
+    expect(() => publicClientIdentity(forwarded, false)).toThrow();
+    expect(publicClientIdentity(forwarded, true)).toBe('192.0.2.7');
+    process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER = 'x-gateway-client';
+    expect(() => publicClientIdentity(forwarded, false)).toThrow();
+    forwarded.set('x-gateway-client', '2001:db8:0:0::1');
+    expect(publicClientIdentity(forwarded, false)).toBe('2001:db8::1');
+    forwarded.set('x-gateway-client', '192.0.2.7, 192.0.2.8');
+    expect(() => publicClientIdentity(forwarded, false)).toThrow();
+  } finally {
+    if (old === undefined) delete process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER;
+    else process.env.AUDIT_TRUSTED_CLIENT_IP_HEADER = old;
+  }
 });
 
 test('query aliases and cache-busting paths cannot acquire separate budgets', () => {

@@ -47,15 +47,22 @@ export function enforceSQLPolicy(sql: string, policy: SQLPolicy = {}): string {
   return authorizeSQL(checkedStatement(sql), policy);
 }
 
-/** Prepare the authenticated playground statement at its final execution boundary. */
-export function preparePlaygroundSQL(sql: string, accounts: ReadonlyArray<FilterAccount>) {
-  if (!accounts.length) return {sql: enforceSQLPolicy(sql), values: [] as string[]};
-  const statement = checkedStatement(sql);
-  const filter = new AccountRowFilter(accounts, statement);
-  return filter.prepare(authorizeSQL(statement, {}, filter));
+/** Describe an authorized statement using only physical table names from the allowlist. */
+export function describeSQL(sql: string, policy: SQLPolicy = {}) {
+  const tables = new Set<string>();
+  const statement = authorizeSQL(checkedStatement(sql), policy, undefined, tables);
+  return {sql: statement, tables: [...tables].sort()};
 }
 
-function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter): string {
+/** Prepare an analytics statement with account visibility enforced at its source tables. */
+export function preparePlaygroundSQL(sql: string, accounts: ReadonlyArray<FilterAccount>, policy: SQLPolicy = {}) {
+  if (!accounts.length) return {sql: enforceSQLPolicy(sql, policy), values: [] as string[]};
+  const statement = checkedStatement(sql);
+  const filter = new AccountRowFilter(accounts, statement);
+  return filter.prepare(authorizeSQL(statement, policy, filter));
+}
+
+function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter, tables?: Set<string>): string {
   const parser = new Parser();
   let ast: any;
   try {
@@ -130,6 +137,8 @@ function authorizeSQL(sql: string, policy: SQLPolicy, filter?: AccountRowFilter)
       for (const from of node.from ?? []) {
         if (from.table) {
           const name = from.table.toLowerCase();
+          // Capture the requested source before a projection or row filter rewrites it.
+          if (tables && PUBLIC_ANALYTICS_TABLES.has(name)) tables.add(name);
           if (!PUBLIC_ANALYTICS_TABLES.has(name) && !ctes.has(name)) {
             reject('Only public analytics tables are allowed');
           }

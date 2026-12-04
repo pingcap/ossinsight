@@ -7,6 +7,8 @@ on:
       - 'packages/types/**'
       - 'packages/sql-policy/**'
       - 'apps/web/lib/explorer/**'
+      - 'apps/web/lib/__tests__/**'
+      - 'apps/web/instrumentation.ts'
       - 'apps/web/jest.security.config.cjs'
       - 'apps/web/package.json'
       - 'etl/**'
@@ -15,6 +17,7 @@ on:
       - 'packages/pipeline/**'
       - 'packages/prefetch/**'
       - 'apps/web/lib/server/**'
+      - 'apps/web/lib/data-service/**'
       - 'apps/web/app/**'
       - 'apps/docs/lib/**'
       - 'apps/docs/components/**'
@@ -26,6 +29,9 @@ on:
       - 'apps/docs/content/blog/**'
       - 'apps/docs/legacy-content/docs/**'
       - 'configs/pipelines/**'
+      - 'configs/queries/**'
+      - 'configs/data-quality/**'
+      - 'configs/allowed-origins.yaml'
       - 'apps/web/lib/request-policy.ts'
       - 'apps/web/lib/budget-failure.ts'
       - 'apps/web/lib/cors.ts'
@@ -36,6 +42,7 @@ on:
       - 'packages/site-shell/src/safe-json.ts'
       - 'packages/sync-github-data/**'
       - 'scripts/load-collection.mjs'
+      - 'scripts/verify-collection.mjs'
       - 'scripts/lib/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/api-server-security.yml'
@@ -50,6 +57,8 @@ on:
       - 'packages/types/**'
       - 'packages/sql-policy/**'
       - 'apps/web/lib/explorer/**'
+      - 'apps/web/lib/__tests__/**'
+      - 'apps/web/instrumentation.ts'
       - 'apps/web/jest.security.config.cjs'
       - 'apps/web/package.json'
       - 'etl/**'
@@ -58,6 +67,7 @@ on:
       - 'packages/pipeline/**'
       - 'packages/prefetch/**'
       - 'apps/web/lib/server/**'
+      - 'apps/web/lib/data-service/**'
       - 'apps/web/app/**'
       - 'apps/docs/lib/**'
       - 'apps/docs/components/**'
@@ -69,6 +79,9 @@ on:
       - 'apps/docs/content/blog/**'
       - 'apps/docs/legacy-content/docs/**'
       - 'configs/pipelines/**'
+      - 'configs/queries/**'
+      - 'configs/data-quality/**'
+      - 'configs/allowed-origins.yaml'
       - 'apps/web/lib/request-policy.ts'
       - 'apps/web/lib/budget-failure.ts'
       - 'apps/web/lib/cors.ts'
@@ -79,6 +92,7 @@ on:
       - 'packages/site-shell/src/safe-json.ts'
       - 'packages/sync-github-data/**'
       - 'scripts/load-collection.mjs'
+      - 'scripts/verify-collection.mjs'
       - 'scripts/lib/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/api-server-security.yml'
@@ -121,17 +135,17 @@ jobs:
           npm audit --prefix ops/collection-sync --omit=dev --audit-level=high
           cd ops/collection-sync
           node -e "if (typeof require('@tidbcloud/serverless').connect !== 'function') process.exit(1)"
-      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs
-      - name: Verify Explorer cache and recommendation identities
+      - run: node --test scripts/lib/collection-store.test.mjs scripts/lib/collection-connection.test.mjs scripts/lib/collection-verifier.test.mjs
+      - name: Verify Explorer cache, recommendation identities and refresh budget
         env:
           NODE_OPTIONS: --experimental-vm-modules
         working-directory: packages/api-server
-        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts
+        run: pnpm exec jest --runInBand --runTestsByPath __tests__/core/explorer-keys.ts __tests__/core/explorer-refresh-budget.ts
       - name: Verify TiDB execution and database grants
         env:
           NODE_OPTIONS: --experimental-vm-modules
         working-directory: packages/api-server
-        run: pnpm exec jest --maxWorkers=12 --runTestsByPath __tests__/core/executor/query-executor/TiDBPlaygroundQueryExecutor.ts __tests__/worker/queue-worker.ts __tests__/core/email-rekey.ts __tests__/core/app-startup.ts __tests__/core/public-abuse.ts __tests__/core/named-query-budgets.ts __tests__/core/account-registration.ts __tests__/core/request-log-retention.ts
+        run: pnpm exec jest --maxWorkers=12 --runTestsByPath __tests__/core/executor/query-executor/TiDBPlaygroundQueryExecutor.ts __tests__/worker/queue-worker.ts __tests__/core/email-rekey.ts __tests__/core/app-startup.ts __tests__/core/public-abuse.ts __tests__/core/named-query-budgets.ts __tests__/core/explorer-active-questions.ts __tests__/core/contribution-rank.ts __tests__/core/account-registration.ts __tests__/core/playground-account-filter.ts __tests__/core/request-log-retention.ts __tests__/plugins/services/repo-service.ts __tests__/plugins/services/stats-service.ts
 
   containers:
     runs-on: ubuntu-latest
@@ -156,7 +170,7 @@ jobs:
       - name: Verify Ruby security behavior and transport defaults
         working-directory: etl
         run: |
-          bundle exec ruby -e 'ARGV.each { |file| require_relative file }' ./test/sample_importer_test.rb ./test/seeds_test.rb ./test/archive_transport_test.rb ./test/worker_heartbeat_test.rb ./test/stack_exchange_transport_test.rb
+          bundle exec ruby -e 'ARGV.each { |file| require_relative file }' ./test/sample_importer_test.rb ./test/seeds_test.rb ./test/archive_transport_test.rb ./test/worker_heartbeat_test.rb ./test/stack_exchange_transport_test.rb ./test/collection_publication_test.rb
           ruby -rerb -ryaml -rjson -ropenssl -e 'config = YAML.safe_load(ERB.new(File.read("config/database.yml")).result, permitted_classes: [Symbol], aliases: true); abort "TLS not enforced" unless config["production"]["ssl_mode"] == :verify_identity'
       - name: Build production images
         run: |

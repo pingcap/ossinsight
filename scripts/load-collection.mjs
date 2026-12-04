@@ -14,7 +14,7 @@ import { readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { collectionConnectionOptions } from './lib/collection-connection.mjs';
-import {collectionStore, validateCollection, parseCollectionYaml} from './lib/collection-store.mjs';
+import {collectionStore, parseCollectionYaml} from './lib/collection-store.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
@@ -47,8 +47,7 @@ if (!file) {
   process.exit(1);
 }
 
-const yml = parseCollectionYaml(readFileSync(join(collectionsDir, file), 'utf-8'));
-validateCollection(yml, targetId);
+const yml = parseCollectionYaml(readFileSync(join(collectionsDir, file), 'utf-8'), targetId);
 console.log(`\nCollection: ${yml.name} (id: ${yml.id})`);
 console.log(`YAML items: ${yml.items.length}`);
 yml.items.forEach(n => console.log(`  ${n}`));

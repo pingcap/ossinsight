@@ -5,10 +5,16 @@ import { isSuppressedRequest, parseSuppressedAccounts } from '../lib/suppression
 const accounts = parseSuppressedAccounts('Example-User:4242, other:7');
 const blocked = (path: string) => isSuppressedRequest(new URL(path, 'https://next.ossinsight.io'), accounts);
 
-test('login:id pairs are parsed and malformed entries are ignored', () => {
-  assert.deepEqual(accounts, [{ login: 'example-user', id: '4242' }, { login: 'other', id: '7' }]);
+test('login:id pairs use positive safe integers on every surface', () => {
+  assert.deepEqual(accounts, [{ login: 'example-user', id: 4242 }, { login: 'other', id: 7 }]);
   assert.deepEqual(parseSuppressedAccounts(undefined), []);
-  assert.deepEqual(parseSuppressedAccounts('no-id, :5, bad/login:1, name:abc'), []);
+  assert.deepEqual(parseSuppressedAccounts(''), []);
+  assert.deepEqual(parseSuppressedAccounts('sample[bot]:0007'), [{login: 'sample[bot]', id: 7}]);
+  for (const invalid of [' ', ',', 'no-id', 'with/space:2', 'name:abc', 'name:0', 'name:-1',
+    'name:3:extra', 'name:9007199254740992', 'name:3.5', '', 'a'.repeat(40) + ':3']) {
+    assert.throws(() => parseSuppressedAccounts('private-fixture:7,' + invalid),
+      {message: 'Invalid SUPPRESSED_GITHUB_ACCOUNTS entry at position 2.'});
+  }
 });
 
 test('widgets and pages about a suppressed account are blocked', () => {
@@ -31,4 +37,17 @@ test('widget identifiers match their numeric account identity', () => {
     assert.equal(blocked('/widgets/example?user_id=' + id), true);
   }
   assert.equal(blocked('/widgets/example?user_id=4242.1'), false);
+});
+
+test('gateway middleware and thumbnail handler reject an invalid list before serving', async () => {
+  const previous = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = 'private-fixture:7,incomplete';
+  try {
+    const error = {message: 'Invalid SUPPRESSED_GITHUB_ACCOUNTS entry at position 2.'};
+    await assert.rejects(import('../middleware'), error);
+    await assert.rejects(import('../api/thumbnail'), error);
+  } finally {
+    if (previous === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = previous;
+  }
 });

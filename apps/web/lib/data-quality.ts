@@ -112,6 +112,10 @@ export const STAR_DATA_INCIDENT = {
   },
 } as const;
 
+export function eventCoverageHeaders(marker: {status: string} | undefined): Record<string, string> {
+  return marker?.status === 'degraded' ? { Warning: '199 - "degraded data: event-derived counts are lower bounds"' } : {};
+}
+
 export type DataQualityMarker = typeof STAR_DATA_INCIDENT.marker;
 export type DataQualityUnavailableMarker = typeof STAR_DATA_INCIDENT.unavailableMarker;
 

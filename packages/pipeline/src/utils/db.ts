@@ -82,7 +82,7 @@ export async function checkTiDBIfConnected(logger: FastifyBaseLogger, pool?: MyS
     return true;
   } catch(err) {
     if (label) {
-      logger.error(err, `❌ Failed to connect to MySQL/TiDB database (label=${label}).`);
+      logger.error({err}, `❌ Failed to connect to MySQL/TiDB database (label=${label}).`);
     }
     return false;
   }

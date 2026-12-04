@@ -2,19 +2,13 @@
 
 import { useCallback, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { SiteHeader, HeaderAnalyzeSelector, SunsetBanner, type SiteHeaderConfig } from '@repo/site-shell';
+import { SiteHeader, HeaderAnalyzeSelector, SunsetBanner, createArchiveHeaderItems } from '@repo/site-shell';
 import { cn } from '@/lib/utils';
 import config from '@/site.config';
 import { RealtimeSummary } from '@/components/RealtimeSummary';
 
 // Archive mode keeps only links that still lead somewhere: no search, no live counter.
-const ARCHIVE_HEADER_ITEMS: SiteHeaderConfig['items'] = [
-  { label: 'Dataset', href: '/data' },
-  { label: 'Blog', href: '/blog', forceReload: true },
-  { label: 'About', href: '/docs/about', forceReload: true },
-  { label: 'GitHub', href: 'https://github.com/pingcap/ossinsight', newTab: true },
-  'spacer',
-];
+const ARCHIVE_HEADER_ITEMS = createArchiveHeaderItems('web');
 
 export function AppShell({
   children,
@@ -54,6 +48,7 @@ export function AppShell({
         )}
         style={{ backgroundColor: pageBackground }}
         searchSlot={archived ? undefined : <HeaderAnalyzeSelector navigateTo={navigateTo} />}
+        menuAlwaysVisible={archived}
       >
         {archived ? null : <RealtimeSummary />}
       </SiteHeader>

@@ -22,6 +22,6 @@ test.each(['not-json', JSON.stringify({ question: 'Count GitHub events', stream:
     expect(generateObject).not.toHaveBeenCalled();
     expect(streamObject).not.toHaveBeenCalled();
     expect(executeGeneratedExplorerPlan).not.toHaveBeenCalled();
-    expect(explorerRateLimit.limit).not.toHaveBeenCalled();
+    expect(explorerRateLimit!.limit).not.toHaveBeenCalled();
   },
 );

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@tidbcloud/serverless": "0.0.6"
+    "@tidbcloud/serverless": "0.0.6",
+    "yaml": "2.9.1"
   }
 }

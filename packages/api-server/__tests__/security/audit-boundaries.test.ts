@@ -1,3 +1,4 @@
+import {accountStatusFixture} from '../helpers/account-status';
 import Fastify from 'fastify';
 import {registerRequestAudit} from '../../src/utils/http/request-audit';
 import {withRequestAudit} from '../../../../apps/web/lib/server/request-audit';
@@ -63,7 +64,12 @@ test('audited redirects remain valid and collection responses cannot outlive vis
   } finally { log.mockRestore(); }
 });
 
-test('audit principals are assigned only after real JWT signature verification', async () => {
+test.each([
+  ['', 'auth0:github|7'],
+  ['removed-example:7', 'auth0:[redacted]'],
+])('audit principals require verified signatures and honor account removal (%s)', async (accounts, expectedActor) => {
+  const original = process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+  process.env.SUPPRESSED_GITHUB_ACCOUNTS = accounts;
   const {createHmac} = require('crypto');
   const fp = require('fastify-plugin');
   const auth0 = require('../../src/plugins/auth/auth0').default;
@@ -71,6 +77,7 @@ test('audit principals are assigned only after real JWT signature verification',
   app.decorate('config', {AUTH0_SECRET: secret, AUTH0_AUDIENCE: 'synthetic-api-audience'});
   await app.register(fp(async () => {}, {name: '@fastify/env'}));
   registerRequestAudit(app);
+  await app.register(accountStatusFixture);
   await app.register(auth0);
   const actors: Array<string | null | undefined> = [];
   app.addHook('onResponse', async request => { actors.push(request.securityActor); });
@@ -85,8 +92,12 @@ test('audit principals are assigned only after real JWT signature verification',
     expect(actors[0]).toBeNull();
     const accepted = await app.inject({url: '/privileged', headers: {authorization: `Bearer ${unsigned}.${signature}`}});
     expect(accepted.statusCode).toBe(200);
-    expect(accepted.json().actor).toBe('auth0:github|7');
-  } finally { await app.close(); }
+    expect(accepted.json().actor).toBe(expectedActor);
+  } finally {
+    if (original === undefined) delete process.env.SUPPRESSED_GITHUB_ACCOUNTS;
+    else process.env.SUPPRESSED_GITHUB_ACCOUNTS = original;
+    await app.close();
+  }
 });
 
 test('query responses cannot bypass later visibility checks through browser or CDN caching', async () => {

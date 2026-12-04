@@ -42,3 +42,41 @@ test('request, response, job inputs and SQL are omitted while status and timing 
   expect(records[1].err).toEqual({type: 'Error', message: 'HTTP 503', status: 503});
   expect(JSON.stringify(records)).not.toMatch(/local-fixture|EXAMPLE_PRIVATE_VALUE/);
 });
+
+test('pipeline audit events retain their service in structured and formatted logs', () => {
+  const {base, transport} = require('../../../pipeline/src/logger');
+  const target = transport.targets.find((entry: {target: string}) => entry.target === 'pino-pretty');
+  const {prettyFactory} = require('pino-pretty');
+  const format = prettyFactory({...target.options, colorize: false});
+  const records: string[] = [];
+  const logger = pino({base}, {write: line => { records.push(line); }});
+  logger.info({event: 'pipeline_request', requestId: 'req-1'});
+  logger.child({pipelineName: 'example'}).error({event: 'pipeline_backfill_failed', requestId: 'req-2'});
+
+  expect(records.map(line => JSON.parse(line).service)).toEqual(['pipeline', 'pipeline']);
+  for (const line of records) {
+    expect(format(line)).toContain('service: "pipeline"');
+  }
+});
+
+test('the pipeline connection check keeps the driver code without logging SQL or account details', async () => {
+  const {transport, ...options} = require('../../../pipeline/src/logger');
+  const {checkTiDBIfConnected} = require('../../../pipeline/src/utils/db');
+  const lines: string[] = [];
+  const logger = pino(options, {write: line => { lines.push(line); }});
+  const error = Object.assign(new Error('local-fixture-account@local-fixture-host'), {
+    code: 'ER_ACCESS_DENIED_ERROR',
+    sqlMessage: 'local-fixture-account',
+    sql: 'local-fixture-query',
+  });
+  const pool = {query: jest.fn().mockRejectedValue(error)};
+  await expect(checkTiDBIfConnected(logger.child({job: 'startup'}), pool, 'tidb')).resolves.toBe(false);
+  expect(lines).toHaveLength(1);
+  expect(JSON.parse(lines[0])).toMatchObject({
+    service: 'pipeline', job: 'startup',
+    err: {code: 'ER_ACCESS_DENIED_ERROR', message: 'ER_ACCESS_DENIED_ERROR'},
+  });
+  const target = transport.targets.find((entry: {target: string}) => entry.target === 'pino-pretty');
+  const format = require('pino-pretty').prettyFactory({...target.options, colorize: false});
+  expect(lines[0] + format(lines[0])).not.toContain('local-fixture');
+});

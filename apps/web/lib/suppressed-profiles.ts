@@ -1,4 +1,4 @@
-import {accountSuppression, parseSuppressedAccounts, type SuppressedAccount} from '@ossinsight/types';
+import {accountSuppression, parseSuppressedAccounts, requestAuditContext, type SuppressedAccount} from '@ossinsight/types';
 export {parseSuppressedAccounts, type SuppressedAccount};
 
 function segment(value: string | undefined): string | undefined {
@@ -60,5 +60,20 @@ export function createSuppression(accounts: ReadonlyArray<SuppressedAccount>) {
   return {...policy, suppressedRequestKind};
 }
 
-export const { isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows, suppressedRequestKind } =
+export const { hasSuppressedAccounts, isVisibleRepository, isSuppressedLogin, isSuppressedAccountId, isSuppressedRepoName, hasSuppressedParameter, visibleRows, suppressedRequestKind } =
   createSuppression(parseSuppressedAccounts(process.env.SUPPRESSED_GITHUB_ACCOUNTS));
+
+/** These handlers check the account before returning data or contacting an avatar provider. */
+export function isAccountLookupPath(path: string): boolean {
+  return /^\/gh\/(?:users\/(?!search(?:\/|$))[^/]+|user\/[^/]+|repo\/[^/]+\/[^/]+)\/?$/.test(path)
+    || /^\/api\/avatar\/[^/]+\/?$/.test(path);
+}
+
+/** Keep removed identities out of logs even when the normal handler serves the response. */
+export function accountSafeAuditContext(route: string, rawURL?: string) {
+  if (rawURL) {
+    const url = new URL(rawURL, 'https://audit.invalid');
+    if (suppressedRequestKind(url.pathname, url.searchParams)) return requestAuditContext(route);
+  }
+  return requestAuditContext(route, rawURL);
+}

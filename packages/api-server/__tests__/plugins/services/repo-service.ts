@@ -42,7 +42,7 @@ describe('subscribe repo', () => {
       return repoId;
     });
     await repoService.subscribeRepo(userId, owner, repo);
-    expect(getRepoIdMethod).toBeCalled();
+    expect(getRepoIdMethod).toHaveBeenCalled();
     await expectSubscribed(conn, userId, repoId, 1);
 
     getRepoIdMethod.mockRestore();
@@ -77,7 +77,7 @@ describe('unsubscribe repo', () => {
     });
 
     await repoService.unsubscribeRepo(userId, owner, repo);
-    expect(getRepoIdMethod).toBeCalled();
+    expect(getRepoIdMethod).toHaveBeenCalled();
     await expectSubscribed(conn, userId, repoId, 0);
 
     getRepoIdMethod.mockRestore();
@@ -90,7 +90,7 @@ describe('unsubscribe repo', () => {
     });
 
     await expect(repoService.unsubscribeRepo(userId, owner, repo)).rejects
-        .toThrowError(new APIError(409, 'Repo tikv/tikv has not been subscribed by user 1'));
+        .toThrow(new APIError(409, 'Repo tikv/tikv has not been subscribed by user 1'));
 
     getRepoIdMethod.mockRestore();
   });

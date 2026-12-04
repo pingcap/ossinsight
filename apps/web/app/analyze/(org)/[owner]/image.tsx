@@ -1,4 +1,4 @@
-import { OG_IMAGE_HEADERS } from '@/lib/og-image';
+import {noStoreHeaders} from '@/lib/data-cache';
 import { size } from '@/app/analyze/(org)/[owner]/twitter-image';
 import { getUserByLogin } from '@/lib/server/internal-api';
 import { INTERNAL_QUERY_API_SERVER } from '@/utils/api';
@@ -99,7 +99,7 @@ export default async function Image ({ params }: { params: Promise<{ owner: stri
       // For convenience, we can re-use the exported opengraph-image
       // size config to also set the ImageResponse's width and height.
       ...size,
-      headers: OG_IMAGE_HEADERS,
+      headers: noStoreHeaders,
       fonts: [
         {
           name: 'Poppins',

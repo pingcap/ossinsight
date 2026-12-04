@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import React, { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { ShowSQLInline } from '@/components/Analyze/ShowSQL';
+import { STAR_DATA_INCIDENT } from '@/lib/data-quality';
 
 const EChartsWrapper = dynamic(() => import('@/components/Analyze/EChartsWrapper'), { ssr: false });
 
@@ -13,6 +14,7 @@ interface PersonalChartProps {
   height?: number;
   loading?: boolean;
   noData?: boolean;
+  incompleteEvents: boolean;
   /** SQL string returned from the API, used for the SHOW SQL button */
   sql?: string;
   /** Query name for the SHOW SQL explain tab */
@@ -21,7 +23,11 @@ interface PersonalChartProps {
   queryParams?: Record<string, any>;
 }
 
-export default function PersonalChart ({ title, option, height = 400, loading, noData, sql, queryName, queryParams }: PersonalChartProps) {
+export function IncompleteEventLabel () {
+  return <a className="mb-2 block text-xs text-[#FFE895] underline" href={STAR_DATA_INCIDENT.marker.docs}>Incomplete event coverage</a>;
+}
+
+export default function PersonalChart ({ title, option, height = 400, loading, noData, incompleteEvents, sql, queryName, queryParams }: PersonalChartProps) {
   const mergedOption = useMemo<EChartsOption>(() => {
     const axisLine = { lineStyle: { color: '#2a2a2c' } };
     const splitLine = { show: true, lineStyle: { color: '#2a2a2c', type: 'dashed' as const } };
@@ -85,6 +91,7 @@ export default function PersonalChart ({ title, option, height = 400, loading, n
         <h4 className="text-[14px] font-medium text-[#e9eaee]">{title}</h4>
         {sql && <ShowSQLInline sql={sql} queryName={queryName} queryParams={queryParams} />}
       </div>
+      {incompleteEvents && <IncompleteEventLabel />}
       <EChartsWrapper
         option={mergedOption}
         notMerge
