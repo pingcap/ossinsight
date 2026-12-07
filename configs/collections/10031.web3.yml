@@ -35,5 +35,6 @@ items:
   - ProjectOpenSea/opensea-js
   - aptos-labs/aptos-core
   - MystenLabs/sui
+  - Quantova/Quantova-Chain
   - starcoinorg/starcoin
   - move-language/move
