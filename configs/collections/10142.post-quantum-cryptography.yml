@@ -1,0 +1,14 @@
+id: 10142
+name: Post-Quantum Cryptography
+items:
+  - open-quantum-safe/liboqs
+  - open-quantum-safe/oqs-provider
+  - pq-crystals/kyber
+  - pq-crystals/dilithium
+  - pq-code-package/mlkem-native
+  - pq-code-package/mldsa-native
+  - paulmillr/noble-post-quantum
+  - RustCrypto/KEMs
+  - cloudflare/circl
+  - Quantova/Q-Crypto
+  - Quantova/Quantova-Chain
