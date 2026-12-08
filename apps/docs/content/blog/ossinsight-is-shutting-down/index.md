@@ -9,6 +9,8 @@ keywords: [OSSInsight shutdown, OSSInsight sunset, OSSInsight dataset download, 
 
 We are retiring OSSInsight. The live service will be turned off on **December 4, 2026**.
 
+> **Update, December 8, 2026:** the dataset is published. Download it from [ossinsight.io/data](https://ossinsight.io/data), which links to the files on Hugging Face and the Internet Archive mirror.
+>
 > **Update, November 24, 2026:** added the data cutoff (November 30, 2026), where the files will be hosted (Hugging Face), and the date by which accounts are deleted (December 31, 2026). Registered users are being notified by email.
 
 OSSInsight started in 2022 as a way to explore what billions of GitHub events say about open source. Since then it has grown to more than 12 billion events, and many of you have used it to analyze repositories, compare projects, follow trends, and embed charts in your READMEs. Thank you for that.
