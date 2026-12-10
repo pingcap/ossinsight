@@ -14,3 +14,4 @@ items:
   - graphite-project/graphite-web
   - uptrace/uptrace
   - hyperdxio/hyperdx
+  - monoscope-tech/monoscope
