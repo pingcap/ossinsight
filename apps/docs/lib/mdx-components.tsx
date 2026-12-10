@@ -57,12 +57,22 @@ export function MdxLink({
   );
 }
 
+// fumadocs-mdx turns local Markdown images into static imports, so `src` can
+// be Next's image object instead of a URL.
+type StaticImageSource = { src: string };
+
+function isStaticImageSource(value: unknown): value is StaticImageSource {
+  return typeof value === 'object' && value !== null && typeof (value as { src?: unknown }).src === 'string';
+}
+
 export function MdxImage({
   alt = '',
   className,
+  src,
   ...props
-}: ComponentPropsWithoutRef<'img'>) {
+}: Omit<ComponentPropsWithoutRef<'img'>, 'src'> & { src?: ComponentPropsWithoutRef<'img'>['src'] | StaticImageSource }) {
   const isPlainLogo = alt.trim().toLowerCase() === 'tidb cloud logo';
+  const resolvedSrc = isStaticImageSource(src) ? src.src : src;
 
   return (
     <img
@@ -75,6 +85,7 @@ export function MdxImage({
       )}
       loading="lazy"
       {...props}
+      src={resolvedSrc}
     />
   );
 }

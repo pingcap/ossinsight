@@ -1,154 +1,64 @@
 ---
 sidebar_position: 1
 title: About OSS Insight
-description: OSS Insight is a powerful insight tool that can help you analyze any GitHub repository or developer. And you can get insights with the monthly and historical rankings as well.
+description: OSS Insight analyzed public GitHub activity from 2022 to 2026. The live service shut down on December 4, 2026, and its data is available to download.
 hide_title: true
 ---
 
-<h1 align="center"> About OSS Insight 👁️</h1>
+OSS Insight was a free tool for exploring open source activity on GitHub, built by PingCAP on TiDB Cloud. From 2022 to 2026 it analyzed more than 12 billion GitHub events, going back to 2011, for over a million visitors.
 
-<h3 align="center">
-  <b><a href="https://ossinsight.io/explore">GitHub Data Explorer</a></b>
-  •
-  <b><a href="https://ossinsight.io/collections/open-source-database">Rankings</a></b>
-  •
-  <b><a href="https://ossinsight.io/analyze/Ovilia">Developer Analytics</a></b>
-  •
-  <a href="https://ossinsight.io/analyze/pingcap/tidb">Repository Analytics</a>
-  •
-  <a href="https://ossinsight.io/collections/open-source-database">Collections</a>
-  •
-  <a href="/blog">Blogs</a>
-  •
-  <a href="https://twitter.com/OSSInsight">Twitter</a>
-</h3>
+The analytics pages, the GitHub Data Explorer and the public API are no longer available, and links to them now lead to the home page. The data behind them is published for anyone to download.
 
-OSS Insight is a powerful tool that provides comprehensive, valuable, and trending insights into the open source world by analyzing 5+ billion rows of GitHub events data.
+## Download the data
 
-OSS Insight's <a href="https://ossinsight.io/explore">GitHub Data Explorer</a> provides a new way to explore GitHub data. Simply ask your question in natural language and GitHub Data Explorer will generate SQL, query the data, and present the results visually.
+The data, up to November 30, 2026, is published as Parquet files under the ODC-BY 1.0 license:
 
-OSS Insight also provides in-depth analysis of individual GitHub repositories and developers, as well as the ability to compare two repositories using the same metrics.
+- [GitHub events](https://huggingface.co/datasets/ossinsight/github-events): public GitHub events since 2011, 303 GB
+- [Repositories](https://huggingface.co/datasets/ossinsight/github-repos), with their languages and topics, 33 GB
+- [Accounts](https://huggingface.co/datasets/ossinsight/github-users), reduced to a few public fields, 2.7 GB
+- [Aggregate tables](https://huggingface.co/datasets/ossinsight/ossinsight-aggregates), including the collections, 8.4 GB
 
-<div align="center">
-<iframe width="560" height="315" src="https://www.youtube.com/embed/6ofDBgXh4So?enablejsapi=1" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-</div>
+Each dataset is also mirrored on the Internet Archive. The [data page](https://ossinsight.io/data) links to every copy and lists the known gaps: event data after May 24, 2025 is incomplete because GitHub changed its public events feed.
 
-<br />
+## What OSS Insight did
 
-## Feature 1: GPT-Powered Data Exploration
+A [demo video](https://www.youtube.com/watch?v=6ofDBgXh4So) shows the site in use.
 
-GitHub Data Explorer provides a new way to discover trends and insights into 5+ billion rows of GitHub data.
-Simply ask your question in natural language and GitHub Data Explorer will generate SQL, query the data, and present the results visually. It's built with <a href ="https://tidbcloud.com/channel/?utm_source=ossinsight&utm_medium=community&utm_campaign=chat2query_202301&utm_content=about">Chat2Query</a>, a GPT-powered SQL generator in TiDB Cloud. 
+### GitHub Data Explorer
 
-Examples:
-- [Projects similar to @facebook/react](https://ossinsight.io/explore?id=ba186a53-b2ab-4cad-a46f-e2c36566cacd)
-- [The most interesting Web3 projects](https://ossinsight.io/explore?id=f829026d-491c-44e0-937a-287f97a3cba7)
-- [Where are @kubernetes/kubernetes contributors from?](https://ossinsight.io/explore?id=754a681e-913f-4333-b55d-dbd8598bd84d)
-- [More popular questions](https://ossinsight.io/explore/)
+You could ask a question in plain English, such as "Where are the contributors to kubernetes/kubernetes from?", and the Data Explorer turned it into SQL with Chat2Query, a GPT-powered SQL generator in TiDB Cloud, ran it against the full event history and charted the result.
 
-<div align="center">
-<iframe width="560" height="315" src="https://www.youtube.com/embed/rZZfgOJ-quI" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-</div>
+Another [demo video](https://www.youtube.com/watch?v=rZZfgOJ-quI) shows the Data Explorer at work.
 
-<br />
+### Collections and rankings
 
-## Feature 2: Technical Fields Analytics
+Collections were curated lists of repositories in one technical field, such as web frameworks or open source databases, ranked every month by stars, pull requests and issues. Anyone could add a collection with a pull request. The lists are part of the aggregate dataset.
 
-- **GitHub Collections Analytics**
+![A collection ranking page](/blog-assets/about/homepage-collection.png)
 
-  Find insights about the monthly or historical rankings and trends in technical fields with curated repository lists.
+### Repository analytics
 
-  <div align="center">
-    <img src="/img/screenshots/homepage-collection.png" alt="GitHub Collections Analytics" height="500" />
-  </div>
+For any public repository, OSS Insight showed the history of stars, forks, issues, commits and pull requests, its contributors and languages, how long issues and pull requests stayed open, and where stargazers and contributors came from by country and company. Two repositories could be compared side by side on the same metrics. An [archived copy of the TiDB page](https://web.archive.org/web/20261122190523/https://ossinsight.io/analyze/pingcap/tidb) on the Wayback Machine shows what this looked like.
 
-  Examples：
+![A repository analytics page](/blog-assets/about/homepage-repository.png)
 
-  - [Collection: Web Framework](https://ossinsight.io/collections/web-framework)
-  - [Collection: Artificial Intelligence](https://ossinsight.io/collections/artificial-intelligence)
-  - [Collection: Web3](https://ossinsight.io/collections/web3)
-  - [More](https://ossinsight.io/collections/open-source-database) ...
+### Developer analytics
 
-  **Welcome to add collections**
+For any GitHub user, OSS Insight showed stars, most used languages, commits, pull requests, code reviews and issues over time, and when in the day and week they contributed.
 
-  👏 We welcome your contributions here! You can add a collection on our website by submitting PRs. Please create a `.yml` file under [the collections file path](https://github.com/pingcap/ossinsight/tree/main/configs/collections).
+![A developer analytics page](/blog-assets/about/homepage-developer.png)
 
-  [Here](https://github.com/pingcap/ossinsight/blob/main/CONTRIBUTING.md#add-a-collection) is a file template that describes what you need to include. We look forward to your PRs！
+### Reports
 
-- **Deep Insight into some popular fields of technology**
+The team also published analyses of technical fields, each with the SQL behind every chart. They remain on the blog, for example:
 
-  Share with you many deep insights into some popular fields of technology, such as open source Databases, JavaScript Framework, Low-code Development Tools and so on.
+- [Deep Insight Into Open Source Databases](/blog/deep-insight-into-open-source-databases)
+- [JavaScript Framework Repos Landscape 2021](/blog/deep-insight-into-js-framework-2021)
+- [Web Framework Repos Landscape 2021](/blog/deep-insight-into-web-framework-2021)
 
-  Examples：
+## Still available
 
-  - [Deep Insight Into Open Source Databases](https://ossinsight.io/blog/deep-insight-into-open-source-databases)
-  - [JavaScript Framework Repos Landscape 2021](https://ossinsight.io/blog/deep-insight-into-js-framework-2021)
-  - [Web Framework Repos Landscape 2021](https://ossinsight.io/blog/deep-insight-into-web-framework-2021)
-  - [More](https://ossinsight.io/blog) ...
-
-  We’ll also share the SQL commands that generate all these analytical results above each chart, so you can use them on your own on TiDB Cloud following this [10-minute tutorial](https://ossinsight.io/blog/try-it-yourself/).
-
-<br />
-
-## **Feature 3: Developer Analytics**
-
-Insights about **developer productivity**, **work cadence**, and **collaboration** from developers' contribution behavior.
-
-- Basic:
-  - Stars, behavior, most used languages，and contribution trends
-  - Code (commits, pull requests, pull request size and code line changes), code reviews, and issues
-- Advanced:
-  - Contribution time distribution for all kind of contribution activities
-  - Monthly stats about contribution activities in all public repositories
-
-<div align="center">
-    <img src="/img/screenshots/homepage-developer.png" alt="Developer Analytics" height="500" />
-</div>
-
-<br />
-
-## Feature 4: Repository Analytics
-
-Insights about the **code update frequency & degree of popularity** from repository’s status.
-
-* Basic:
-  * star, fork, issues, commits, pull requests, contributors, programming languages, lines of code modified
-  * Historical Trends of these metrics 
-  * Time Cost of issues, pull requests
-
-* Advanced:
-  * Geographical Distribution of stargazers, issue creators, pull requests creators
-  * Company Distribution of stargazers, issue creators, pull requests creators
-
-<div align="center">
-    <img src="/img/screenshots/homepage-repository.png" alt="Repository Analytics" height="500" />
-</div>
-
-Examples:
-* [React](https://ossinsight.io/analyze/facebook/react)
-* [TiDB](https://ossinsight.io/analyze/pingcap/tidb)
-* [web3.js](https://ossinsight.io/analyze/web3/web3.js)
-* [Ant Design](https://ossinsight.io/analyze/ant-design/ant-design)
-* [Chaos Mesh](https://ossinsight.io/analyze/chaos-mesh/chaos-mesh)
-
-<br />
-
-## Feature 5: Compare Projects
-
-Compare two projects using the repo metrics mentioned in **Repository Analytics**.
-
-Examples:
-
-- [Compare Vue and React](https://ossinsight.io/analyze/vuejs/vue?vs=facebook/react)
-- [Compare CockroachDB and TiDB](https://ossinsight.io/analyze/pingcap/tidb?vs=cockroachdb/cockroach)
-- [Compare PyTorch and TensorFlow](https://ossinsight.io/analyze/pytorch/pytorch?vs=tensorflow/tensorflow)
-
-<br />
-
-## Sponsors
-
-<div align="center">
-  <a href="https://www.pingcap.com/tidb-cloud-serverless/?utm_source=ossinsight&utm_medium=referral">
-    <img src="/img/tidb-cloud-logo-o.png" alt="tidb cloud logo" height="20" />
-  </a>
-</div>
+- [Blog](/blog), including the [shutdown announcement](/blog/ossinsight-is-shutting-down)
+- [FAQ](/docs/faq): where the data came from and why counts can differ from GitHub
+- [Source code](https://github.com/pingcap/ossinsight) on GitHub, under the Apache 2.0 license
+- [@OSSInsight](https://x.com/OSSInsight) on X
