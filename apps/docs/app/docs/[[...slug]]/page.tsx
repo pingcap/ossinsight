@@ -4,6 +4,7 @@ import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/page
 import { MarkdownCopyButton, ViewOptionsPopover } from 'fumadocs-ui/layouts/docs/page';
 import { githubUrl } from '@/lib/layout-options';
 import { source } from '@/lib/source';
+import { MdxImage } from '@/lib/mdx-components';
 
 type PageProps = {
   params: Promise<{
@@ -63,7 +64,7 @@ export default async function DocsContentPage({ params }: PageProps) {
       </div>
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody>
-        <MdxContent />
+        <MdxContent components={{ img: MdxImage }} />
       </DocsBody>
     </DocsPage>
   );
