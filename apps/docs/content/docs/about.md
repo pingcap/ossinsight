@@ -5,9 +5,7 @@ description: OSS Insight analyzed public GitHub activity from 2022 to 2026. The 
 hide_title: true
 ---
 
-<h1 align="center">About OSS Insight</h1>
-
-OSS Insight was a free tool for exploring open source activity on GitHub. PingCAP built it on TiDB Cloud and ran it from 2022 until December 4, 2026, when the live service shut down. By then it had analyzed more than 12 billion GitHub events, going back to 2011, for over a million visitors.
+OSS Insight was a free tool for exploring open source activity on GitHub, built by PingCAP on TiDB Cloud. From 2022 to 2026 it analyzed more than 12 billion GitHub events, going back to 2011, for over a million visitors.
 
 The analytics pages, the GitHub Data Explorer and the public API are no longer available, and links to them now lead to the home page. The data behind them is published for anyone to download.
 
@@ -24,41 +22,31 @@ Each dataset is also mirrored on the Internet Archive. The [data page](https://o
 
 ## What OSS Insight did
 
-<div align="center">
-<iframe width="560" height="315" src="https://www.youtube.com/embed/6ofDBgXh4So" title="OSS Insight: Easiest New Way to Analyze Open Source Software" frameborder="0" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-</div>
+A [demo video](https://www.youtube.com/watch?v=6ofDBgXh4So) shows the site in use.
 
 ### GitHub Data Explorer
 
 You could ask a question in plain English, such as "Where are the contributors to kubernetes/kubernetes from?", and the Data Explorer turned it into SQL with Chat2Query, a GPT-powered SQL generator in TiDB Cloud, ran it against the full event history and charted the result.
 
-<div align="center">
-<iframe width="560" height="315" src="https://www.youtube.com/embed/rZZfgOJ-quI" title="Data Explorer: Discover insights in GitHub data with GPT-generated SQL." frameborder="0" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-</div>
+Another [demo video](https://www.youtube.com/watch?v=rZZfgOJ-quI) shows the Data Explorer at work.
 
 ### Collections and rankings
 
 Collections were curated lists of repositories in one technical field, such as web frameworks or open source databases, ranked every month by stars, pull requests and issues. Anyone could add a collection with a pull request. The lists are part of the aggregate dataset.
 
-<div align="center">
-  <img src="/img/screenshots/homepage-collection.png" alt="A collection ranking page" height="500" />
-</div>
+![A collection ranking page](/blog-assets/about/homepage-collection.png)
 
 ### Repository analytics
 
 For any public repository, OSS Insight showed the history of stars, forks, issues, commits and pull requests, its contributors and languages, how long issues and pull requests stayed open, and where stargazers and contributors came from by country and company. Two repositories could be compared side by side on the same metrics. An [archived copy of the TiDB page](https://web.archive.org/web/20261122190523/https://ossinsight.io/analyze/pingcap/tidb) on the Wayback Machine shows what this looked like.
 
-<div align="center">
-  <img src="/img/screenshots/homepage-repository.png" alt="A repository analytics page" height="500" />
-</div>
+![A repository analytics page](/blog-assets/about/homepage-repository.png)
 
 ### Developer analytics
 
 For any GitHub user, OSS Insight showed stars, most used languages, commits, pull requests, code reviews and issues over time, and when in the day and week they contributed.
 
-<div align="center">
-  <img src="/img/screenshots/homepage-developer.png" alt="A developer analytics page" height="500" />
-</div>
+![A developer analytics page](/blog-assets/about/homepage-developer.png)
 
 ### Reports
 

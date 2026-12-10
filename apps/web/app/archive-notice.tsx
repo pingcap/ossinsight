@@ -5,7 +5,7 @@ const LINKS: Array<{ title: string; href: string; description: string }> = [
   {
     title: 'Download the data',
     href: DATASET_PATH,
-    description: `The GitHub event data behind OSSInsight, up to ${DATA_CUTOFF_LABEL}, is being published as free downloads.`,
+    description: `The GitHub event data behind OSSInsight, up to ${DATA_CUTOFF_LABEL}, is available as free downloads.`,
   },
   {
     title: 'Read the announcement',

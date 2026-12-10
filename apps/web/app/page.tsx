@@ -40,7 +40,7 @@ const LIVE_METADATA: Metadata = {
 
 const ARCHIVE_METADATA: Metadata = {
   title: { absolute: 'OSSInsight has shut down' },
-  description: 'OSSInsight was shut down on December 4, 2026. Its GitHub event data is being published as free downloads.',
+  description: 'OSSInsight was shut down on December 4, 2026. Its GitHub event data is available as free downloads.',
 };
 
 export async function generateMetadata(): Promise<Metadata> {

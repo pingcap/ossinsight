@@ -28,7 +28,7 @@ export function SunsetBanner({ app, archived = false }: { app: SiteApp; archived
       {archived ? (
         <span>
           <strong>OSSInsight shut down on {SUNSET_DATE_LABEL}.</strong>{' '}
-          This site is a read-only archive, and its data is being published for download.
+          This site is a read-only archive, and its data is available to download.
         </span>
       ) : (
         <span>
